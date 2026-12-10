@@ -33,3 +33,7 @@ zeroize = { version = "1.9", features = ["derive"] }
 
 [dev-dependencies]
 hex = "0.4"
+
+[[example]]
+name = "probe"
+required-features = ["pcsc"]

@@ -1,8 +1,12 @@
-//! The boundary between CTAP messages and the wire that carries them.
+//! The boundary between CTAP messages and the link that carries them.
 
 use std::fmt;
 
+use crate::error::Error;
+
 /// The CTAP commands this crate sends (CTAP 2.1, section 6).
+///
+/// There is deliberately no `authenticatorReset` or `authenticatorConfig`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Command {
@@ -27,28 +31,55 @@ impl Command {
 
 impl fmt::Display for Command {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = match self {
+        f.write_str(match self {
             Self::GetInfo => "authenticatorGetInfo",
             Self::ClientPin => "authenticatorClientPIN",
             Self::CredentialManagement => "authenticatorCredentialManagement",
             Self::CredentialManagementPreview => "authenticatorCredentialManagement (preview)",
-        };
-        f.write_str(name)
+        })
     }
 }
 
-/// Carries one CTAP request to an authenticator and brings back its reply.
-///
-/// Implementations exist per physical link: PC/SC (ISO 7816-4 APDUs) first,
-/// USB HID later, and a replaying transport for tests.
+/// A link to an authenticator.
 pub trait Transport {
-    /// The error type of the underlying link.
-    type Error: std::error::Error + Send + Sync + 'static;
+    /// Runs `work` while no other application can talk to the
+    /// authenticator. Commands that belong together, such as the steps of
+    /// an enumeration, must run in one call.
+    fn exclusive(&mut self, work: &mut dyn FnMut(&mut dyn Channel) -> Result<(), Error>) -> Result<(), Error>;
+}
 
+/// Exclusive access to an authenticator, inside [`Transport::exclusive`].
+pub trait Channel {
     /// Sends `command` with its CBOR `payload` and returns the raw reply:
     /// the CTAP status byte followed by the CBOR response, if any.
     ///
     /// Implementations must not log `payload` or the reply: both can carry
-    /// PIN-protocol material.
-    fn transact(&mut self, command: Command, payload: &[u8]) -> Result<Vec<u8>, Self::Error>;
+    /// PIN protocol material.
+    fn transact(&mut self, command: Command, payload: &[u8]) -> Result<Vec<u8>, TransportError>;
+}
+
+/// Why the link to an authenticator failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TransportError {
+    /// The card or key went away.
+    #[error("the security key was removed")]
+    Removed,
+    /// Another application holds the card exclusively.
+    #[error("another application is using the security key")]
+    Busy,
+    /// The smart card service (pcscd) is not running or not reachable.
+    #[error("the smart card service is not available")]
+    ServiceUnavailable,
+    /// The card answered but has no FIDO applet.
+    #[error("this card has no FIDO applet")]
+    NotFido,
+    /// The card answered with an unexpected ISO 7816 status word.
+    #[error("the card answered with status word {0:04X}")]
+    StatusWord(u16),
+    /// The response could not be framed.
+    #[error("the security key sent a malformed frame")]
+    Malformed,
+    /// Any other failure of the underlying library.
+    #[error("{0}")]
+    Other(String),
 }

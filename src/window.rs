@@ -1,20 +1,98 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::ffi::CString;
+use std::rc::Rc;
+
+use adw::prelude::*;
 use adw::subclass::prelude::*;
-use gtk::prelude::*;
+use ctap2::pcsc::Reader;
+use ctap2::{AuthenticatorInfo, PinRetries};
 use gtk::{gio, glib};
 
 use crate::config::APP_ID;
+use crate::format;
+use crate::i18n::gettext;
+use crate::pin_dialog::PinDialog;
+use crate::service::{Event, Operation, Passkeys, Request, Service};
+
+/// A card in a reader, as the window knows it.
+struct Device {
+    reader: CString,
+    atr: Vec<u8>,
+    contactless: bool,
+    row: adw::ActionRow,
+    state: DeviceState,
+}
+
+enum DeviceState {
+    Opening,
+    Ready { info: Box<AuthenticatorInfo>, retries: Option<PinRetries> },
+    Failed { message: String },
+}
 
 mod imp {
-    use std::cell::OnceCell;
+    use std::cell::{Cell, OnceCell, RefCell};
 
     use super::*;
 
-    #[derive(Debug, Default, gtk::CompositeTemplate)]
+    #[derive(Default, gtk::CompositeTemplate)]
     #[template(resource = "/io/github/mguaylam/Sesame/ui/window.ui")]
     pub struct SesameWindow {
+        #[template_child]
+        pub toast_overlay: TemplateChild<adw::ToastOverlay>,
+        #[template_child]
+        pub split_view: TemplateChild<adw::NavigationSplitView>,
+        #[template_child]
+        pub device_list: TemplateChild<gtk::ListBox>,
+        #[template_child]
+        pub device_view: TemplateChild<adw::NavigationView>,
+        #[template_child]
+        pub overview_page: TemplateChild<adw::NavigationPage>,
+        #[template_child]
+        pub overview_stack: TemplateChild<gtk::Stack>,
+        #[template_child]
+        pub empty_page: TemplateChild<adw::StatusPage>,
+        #[template_child]
+        pub message_page: TemplateChild<adw::StatusPage>,
+        #[template_child]
+        pub pin_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        pub pin_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub passkeys_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        pub passkeys_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub versions_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub storage_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub algorithms_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub extensions_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub aaguid_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub firmware_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub reader_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub passkeys_nav_page: TemplateChild<adw::NavigationPage>,
+        #[template_child]
+        pub passkeys_stack: TemplateChild<gtk::Stack>,
+        #[template_child]
+        pub passkeys_page: TemplateChild<adw::PreferencesPage>,
+
         pub settings: OnceCell<gio::Settings>,
+        pub service: RefCell<Option<Service>>,
+        pub(super) devices: RefCell<Vec<Device>>,
+        pub selected: RefCell<Option<CString>>,
+        pub service_unavailable: Cell<bool>,
+        /// The open PIN dialog and the reader it unlocks.
+        pub pin_dialog: RefCell<Option<(CString, Rc<PinDialog>)>>,
+        /// The reader whose passkeys are on screen, if any.
+        pub unlocked: RefCell<Option<CString>>,
+        pub passkey_groups: RefCell<Vec<adw::PreferencesGroup>>,
     }
 
     #[glib::object_subclass]
@@ -35,12 +113,24 @@ mod imp {
     impl ObjectImpl for SesameWindow {
         fn constructed(&self) {
             self.parent_constructed();
-            self.obj().restore_window_state();
+            let obj = self.obj();
+            obj.restore_window_state();
+            obj.connect_signals();
+            obj.start_service();
         }
     }
 
     impl WidgetImpl for SesameWindow {}
-    impl WindowImpl for SesameWindow {}
+
+    impl WindowImpl for SesameWindow {
+        fn close_request(&self) -> glib::Propagation {
+            // Stop the threads now: this disconnects every card and wipes
+            // every PIN token before the window goes away.
+            self.service.take();
+            self.parent_close_request()
+        }
+    }
+
     impl ApplicationWindowImpl for SesameWindow {}
     impl AdwApplicationWindowImpl for SesameWindow {}
 }
@@ -69,5 +159,381 @@ impl SesameWindow {
             .settings
             .set(settings)
             .expect("settings are set once");
+    }
+
+    fn connect_signals(&self) {
+        let imp = self.imp();
+        imp.device_list.connect_row_selected(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_, row| window.select_row(row)
+        ));
+        imp.passkeys_row.connect_activated(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| window.ask_for_pin()
+        ));
+        imp.device_view.connect_popped(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_, page| {
+                if page == &*window.imp().passkeys_nav_page {
+                    window.lock();
+                }
+            }
+        ));
+    }
+
+    fn start_service(&self) {
+        let (service, events) = Service::start();
+        self.imp().service.replace(Some(service));
+        // Hold the window weakly, so that the loop never keeps it alive.
+        let window = self.downgrade();
+        glib::spawn_future_local(async move {
+            while let Ok(event) = events.recv().await {
+                let Some(window) = window.upgrade() else { break };
+                window.handle(event);
+            }
+        });
+    }
+
+    fn send(&self, request: Request) {
+        if let Some(service) = self.imp().service.borrow().as_ref() {
+            service.send(request);
+        }
+    }
+
+    fn handle(&self, event: Event) {
+        match event {
+            Event::Readers(readers) => self.update_readers(readers),
+            Event::ServiceUnavailable => self.service_unavailable(),
+            Event::Opened { reader, info, retries } => {
+                self.set_state(&reader, DeviceState::Ready { info, retries });
+            }
+            Event::Retries { reader, retries } => {
+                self.set_retries(&reader, Some(retries));
+                if let Some(dialog) = self.pin_dialog_for(&reader) {
+                    dialog.set_retries(Some(retries));
+                }
+            }
+            Event::Unlocked { reader, passkeys, retries } => {
+                if retries.is_some() {
+                    self.set_retries(&reader, retries);
+                }
+                self.show_passkeys(reader, passkeys);
+            }
+            Event::Failed { reader, operation, error, retries } => {
+                let message = format::error(&error);
+                if retries.is_some() {
+                    self.set_retries(&reader, retries);
+                }
+                match operation {
+                    Operation::Open => self.set_state(&reader, DeviceState::Failed { message }),
+                    Operation::Retries | Operation::Unlock => match self.pin_dialog_for(&reader) {
+                        Some(dialog) => dialog.fail(&message, retries),
+                        None => self.toast(&message),
+                    },
+                }
+            }
+        }
+    }
+
+    /// Follows cards as they come and go.
+    fn update_readers(&self, readers: Vec<Reader>) {
+        let imp = self.imp();
+        if imp.service_unavailable.replace(false) {
+            imp.empty_page.set_title(&gettext("No Security Key"));
+            imp.empty_page
+                .set_description(Some(&gettext("Insert your card into the reader, or place it on the contactless area.")));
+        }
+
+        let cards: Vec<_> = readers
+            .into_iter()
+            .filter_map(|reader| Some((reader.name, reader.card?)))
+            .collect();
+
+        // Forget cards that were removed, or replaced by another one.
+        let gone: Vec<CString> = imp
+            .devices
+            .borrow()
+            .iter()
+            .filter(|d| !cards.iter().any(|(name, card)| *name == d.reader && card.atr == d.atr))
+            .map(|d| d.reader.clone())
+            .collect();
+        for reader in gone {
+            self.remove_device(&reader);
+        }
+
+        for (reader, card) in cards {
+            if imp.devices.borrow().iter().any(|d| d.reader == reader) {
+                continue;
+            }
+            let row = adw::ActionRow::builder()
+                .title(format::device_title(card.contactless))
+                .subtitle(gettext("Reading…"))
+                .use_markup(false)
+                .build();
+            row.add_prefix(&gtk::Image::from_icon_name("smartcard-symbolic"));
+            imp.device_list.append(&row);
+            imp.devices.borrow_mut().push(Device {
+                reader: reader.clone(),
+                atr: card.atr,
+                contactless: card.contactless,
+                row,
+                state: DeviceState::Opening,
+            });
+            self.send(Request::Open(reader));
+        }
+
+        // On a wide window, show the first card rather than nothing.
+        if imp.device_list.selected_row().is_none() && !imp.split_view.is_collapsed() {
+            let first = imp.devices.borrow().first().map(|d| d.row.clone());
+            if let Some(row) = first {
+                imp.device_list.select_row(Some(&row));
+            }
+        }
+        self.show_selected();
+    }
+
+    fn remove_device(&self, reader: &CString) {
+        let imp = self.imp();
+        let Some(index) = imp.devices.borrow().iter().position(|d| d.reader == *reader) else {
+            return;
+        };
+        let device = imp.devices.borrow_mut().remove(index);
+        imp.device_list.remove(&device.row);
+        self.send(Request::Close(reader.clone()));
+
+        if let Some(dialog) = self.pin_dialog_for(reader) {
+            dialog.close();
+        }
+        if imp.unlocked.borrow().as_ref() == Some(reader) {
+            imp.device_view.pop_to_tag("overview");
+            self.toast(&gettext("The security key was removed. Its passkeys are no longer shown."));
+        }
+        if imp.selected.borrow().as_ref() == Some(reader) {
+            imp.selected.replace(None);
+        }
+    }
+
+    fn service_unavailable(&self) {
+        let imp = self.imp();
+        imp.service_unavailable.set(true);
+        let readers: Vec<_> = imp.devices.borrow().iter().map(|d| d.reader.clone()).collect();
+        for reader in readers {
+            self.remove_device(&reader);
+        }
+        imp.empty_page.set_title(&gettext("Smart Card Service Unavailable"));
+        imp.empty_page.set_description(Some(&gettext(
+            "Sésame cannot reach pcscd. Check that the pcscd service is installed and running.",
+        )));
+        self.show_selected();
+    }
+
+    fn select_row(&self, row: Option<&gtk::ListBoxRow>) {
+        let imp = self.imp();
+        let reader = row.and_then(|row| {
+            imp.devices
+                .borrow()
+                .iter()
+                .find(|d| d.row.upcast_ref::<gtk::ListBoxRow>() == row)
+                .map(|d| d.reader.clone())
+        });
+        if *imp.selected.borrow() != reader {
+            imp.device_view.pop_to_tag("overview");
+            imp.selected.replace(reader.clone());
+        }
+        self.show_selected();
+        if reader.is_some() && imp.split_view.is_collapsed() {
+            imp.split_view.set_show_content(true);
+        }
+    }
+
+    fn set_state(&self, reader: &CString, state: DeviceState) {
+        let imp = self.imp();
+        if let Some(device) = imp.devices.borrow_mut().iter_mut().find(|d| d.reader == *reader) {
+            device.state = state;
+            device.row.set_subtitle(&match &device.state {
+                DeviceState::Opening => gettext("Reading…"),
+                DeviceState::Ready { info, .. } => format::versions(info),
+                DeviceState::Failed { message } => message.clone(),
+            });
+        }
+        self.show_selected();
+    }
+
+    fn set_retries(&self, reader: &CString, new: Option<PinRetries>) {
+        let imp = self.imp();
+        if let Some(device) = imp.devices.borrow_mut().iter_mut().find(|d| d.reader == *reader)
+            && let DeviceState::Ready { retries, .. } = &mut device.state
+        {
+            *retries = new;
+        }
+        self.show_selected();
+    }
+
+    /// Shows the selected card on the overview page.
+    fn show_selected(&self) {
+        let imp = self.imp();
+        let devices = imp.devices.borrow();
+        let selected = imp.selected.borrow();
+        let device = selected.as_ref().and_then(|r| devices.iter().find(|d| d.reader == *r));
+        let Some(device) = device else {
+            imp.overview_page.set_title(&gettext("Security Key"));
+            imp.overview_stack.set_visible_child_name("empty");
+            return;
+        };
+        imp.overview_page.set_title(&format::device_title(device.contactless));
+        match &device.state {
+            DeviceState::Opening => imp.overview_stack.set_visible_child_name("loading"),
+            DeviceState::Failed { message } => {
+                imp.message_page.set_title(&gettext("Cannot Read This Card"));
+                imp.message_page
+                    .set_description(Some(&glib::markup_escape_text(message)));
+                imp.overview_stack.set_visible_child_name("message");
+            }
+            DeviceState::Ready { info, retries } => {
+                self.show_info(device, info, *retries);
+                imp.overview_stack.set_visible_child_name("device");
+            }
+        }
+    }
+
+    fn show_info(&self, device: &Device, info: &AuthenticatorInfo, retries: Option<PinRetries>) {
+        let imp = self.imp();
+        imp.pin_group.set_visible(info.supports_pin());
+        imp.pin_row.set_subtitle(&format::pin_state(info, retries));
+
+        imp.passkeys_group.set_visible(info.supports_credential_management());
+        let usable = format::pin_usable(info, retries);
+        imp.passkeys_row.set_sensitive(usable);
+        imp.passkeys_row.set_subtitle(&if !info.pin_is_set() {
+            gettext("A PIN is needed to see them")
+        } else if usable {
+            gettext("Unlock with the PIN to see them")
+        } else {
+            gettext("Unavailable until the PIN can be used again")
+        });
+
+        let set = |row: &adw::ActionRow, value: Option<String>| {
+            row.set_visible(value.as_ref().is_some_and(|v| !v.is_empty()));
+            row.set_subtitle(value.as_deref().unwrap_or_default());
+        };
+        set(&imp.versions_row, Some(format::versions(info)));
+        set(&imp.storage_row, info.remaining_discoverable_credentials.map(format::room));
+        set(&imp.algorithms_row, Some(format::algorithms(info)));
+        set(&imp.extensions_row, Some(info.extensions.join(", ")));
+        set(&imp.aaguid_row, Some(format::aaguid(info)));
+        set(&imp.firmware_row, info.firmware_version.map(|v| v.to_string()));
+        set(&imp.reader_row, Some(format::reader_name(&device.reader)));
+    }
+
+    fn pin_dialog_for(&self, reader: &CString) -> Option<Rc<PinDialog>> {
+        match &*self.imp().pin_dialog.borrow() {
+            Some((r, dialog)) if r == reader => Some(dialog.clone()),
+            _ => None,
+        }
+    }
+
+    /// Opens the PIN dialog for the selected card. The attempts left are
+    /// read again first, so the count shown is current.
+    fn ask_for_pin(&self) {
+        let imp = self.imp();
+        let Some(reader) = imp.selected.borrow().clone() else { return };
+        let dialog = PinDialog::new(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            #[strong]
+            reader,
+            move |pin| window.send(Request::Unlock { reader: reader.clone(), pin })
+        ));
+        dialog.connect_closed(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move || {
+                window.imp().pin_dialog.take();
+            }
+        ));
+        imp.pin_dialog.replace(Some((reader.clone(), dialog.clone())));
+        dialog.present(self);
+        self.send(Request::Retries(reader));
+    }
+
+    fn show_passkeys(&self, reader: CString, passkeys: Passkeys) {
+        let imp = self.imp();
+        // The dialog was cancelled while the card was busy: drop the token.
+        let Some(dialog) = self.pin_dialog_for(&reader) else {
+            self.send(Request::Lock(reader));
+            return;
+        };
+        dialog.close();
+
+        for group in imp.passkey_groups.take() {
+            imp.passkeys_page.remove(&group);
+        }
+        let total: usize = passkeys.sites.iter().map(|(_, c)| c.len()).sum();
+        let mut summary = format::plural("{} passkey", "{} passkeys", total as u64);
+        if let Some(metadata) = passkeys.metadata {
+            summary = format!("{summary} · {}", format::room(metadata.remaining).to_lowercase());
+        }
+        imp.passkeys_page.set_description(&summary);
+
+        let mut groups = Vec::new();
+        for (party, credentials) in passkeys.sites {
+            let title = party
+                .id
+                .clone()
+                .or_else(|| party.name.clone())
+                .unwrap_or_else(|| gettext("Unknown Site"));
+            let group = adw::PreferencesGroup::builder().title(&title).build();
+            if let Some(name) = party.name.filter(|name| Some(name) != party.id.as_ref()) {
+                group.set_description(Some(&glib::markup_escape_text(&name)));
+            }
+            for credential in credentials {
+                let user = credential.user;
+                let display = user.display_name.filter(|n| !n.is_empty());
+                let name = user.name.filter(|n| !n.is_empty());
+                let row = adw::ActionRow::builder()
+                    .use_markup(false)
+                    .title(
+                        display
+                            .clone()
+                            .or_else(|| name.clone())
+                            .unwrap_or_else(|| gettext("Unnamed Account")),
+                    )
+                    .build();
+                if display.is_some()
+                    && let Some(name) = name.filter(|n| Some(n) != display.as_ref())
+                {
+                    row.set_subtitle(&name);
+                }
+                row.add_prefix(&gtk::Image::from_icon_name("avatar-default-symbolic"));
+                group.add(&row);
+            }
+            imp.passkeys_page.add(&group);
+            groups.push(group);
+        }
+        imp.passkey_groups.replace(groups);
+        imp.passkeys_stack
+            .set_visible_child_name(if total == 0 { "empty" } else { "list" });
+        imp.unlocked.replace(Some(reader));
+        if imp.device_view.visible_page().as_ref() != Some(&*imp.passkeys_nav_page) {
+            imp.device_view.push_by_tag("passkeys");
+        }
+    }
+
+    /// Hides the passkeys and drops the PIN token.
+    fn lock(&self) {
+        let imp = self.imp();
+        for group in imp.passkey_groups.take() {
+            imp.passkeys_page.remove(&group);
+        }
+        if let Some(reader) = imp.unlocked.take() {
+            self.send(Request::Lock(reader));
+        }
+    }
+
+    fn toast(&self, message: &str) {
+        self.imp().toast_overlay.add_toast(adw::Toast::new(&glib::markup_escape_text(message)));
     }
 }

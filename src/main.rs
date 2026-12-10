@@ -18,7 +18,10 @@
 
 mod application;
 mod config;
+mod format;
 mod i18n;
+mod pin_dialog;
+mod service;
 mod window;
 
 use gtk::prelude::*;

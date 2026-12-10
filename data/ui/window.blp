@@ -14,52 +14,214 @@ template $SesameWindow: Adw.ApplicationWindow {
     }
   }
 
-  content: Adw.NavigationSplitView split_view {
-    min-sidebar-width: 260;
-    max-sidebar-width: 320;
+  content: Adw.ToastOverlay toast_overlay {
+    child: Adw.NavigationSplitView split_view {
+      min-sidebar-width: 260;
+      max-sidebar-width: 320;
 
-    sidebar: Adw.NavigationPage {
-      title: "Sésame";
-      tag: "devices";
+      sidebar: Adw.NavigationPage {
+        title: "Sésame";
+        tag: "devices";
 
-      child: Adw.ToolbarView {
-        [top]
-        Adw.HeaderBar {
-          [end]
-          MenuButton {
-            primary: true;
-            icon-name: "open-menu-symbolic";
-            tooltip-text: _("Main Menu");
-            menu-model: primary_menu;
+        child: Adw.ToolbarView {
+          [top]
+          Adw.HeaderBar {
+            [end]
+            MenuButton {
+              primary: true;
+              icon-name: "open-menu-symbolic";
+              tooltip-text: _("Main Menu");
+              menu-model: primary_menu;
+            }
           }
-        }
 
-        content: ScrolledWindow {
-          hscrollbar-policy: never;
+          content: ScrolledWindow {
+            hscrollbar-policy: never;
 
-          child: ListBox device_list {
-            selection-mode: single;
+            child: ListBox device_list {
+              selection-mode: single;
 
-            styles [
-              "navigation-sidebar",
-            ]
+              styles [
+                "navigation-sidebar",
+              ]
+            };
           };
         };
       };
-    };
 
-    content: Adw.NavigationPage {
-      title: _("Security Key");
-      tag: "device";
+      content: Adw.NavigationPage {
+        title: _("Security Key");
+        tag: "device";
 
-      child: Adw.ToolbarView {
-        [top]
-        Adw.HeaderBar {}
+        child: Adw.NavigationView device_view {
 
-        content: Adw.StatusPage {
-          icon-name: "smartcard-symbolic";
-          title: _("No Security Key");
-          description: _("Insert your card into the reader, or place it on the contactless area.");
+          Adw.NavigationPage overview_page {
+            title: _("Security Key");
+            tag: "overview";
+
+            child: Adw.ToolbarView {
+              [top]
+              Adw.HeaderBar {}
+
+              content: Stack overview_stack {
+                transition-type: crossfade;
+
+                StackPage {
+                  name: "empty";
+
+                  child: Adw.StatusPage empty_page {
+                    icon-name: "smartcard-symbolic";
+                    title: _("No Security Key");
+                    description: _("Insert your card into the reader, or place it on the contactless area.");
+                  };
+                }
+
+                StackPage {
+                  name: "loading";
+
+                  child: Adw.Spinner {
+                    halign: center;
+                    valign: center;
+                    width-request: 32;
+                    height-request: 32;
+                  };
+                }
+
+                StackPage {
+                  name: "message";
+
+                  child: Adw.StatusPage message_page {
+                    icon-name: "smartcard-symbolic";
+                  };
+                }
+
+                StackPage {
+                  name: "device";
+
+                  child: Adw.PreferencesPage {
+                    Adw.PreferencesGroup pin_group {
+                      title: _("PIN");
+
+                      Adw.ActionRow pin_row {
+                        title: _("PIN");
+
+                        styles [
+                          "property",
+                        ]
+                      }
+                    }
+
+                    Adw.PreferencesGroup passkeys_group {
+                      title: _("Passkeys");
+
+                      Adw.ActionRow passkeys_row {
+                        title: _("Passkeys");
+                        activatable: true;
+
+                        [suffix]
+                        Image {
+                          icon-name: "go-next-symbolic";
+                          accessible-role: presentation;
+                        }
+                      }
+                    }
+
+                    Adw.PreferencesGroup {
+                      title: _("Information");
+
+                      Adw.ActionRow versions_row {
+                        title: _("Protocols");
+                        subtitle-selectable: true;
+
+                        styles [
+                          "property",
+                        ]
+                      }
+
+                      Adw.ActionRow storage_row {
+                        title: _("Room for Passkeys");
+
+                        styles [
+                          "property",
+                        ]
+                      }
+
+                      Adw.ActionRow algorithms_row {
+                        title: _("Algorithms");
+
+                        styles [
+                          "property",
+                        ]
+                      }
+
+                      Adw.ActionRow extensions_row {
+                        title: _("Extensions");
+                        subtitle-selectable: true;
+
+                        styles [
+                          "property",
+                        ]
+                      }
+
+                      Adw.ActionRow aaguid_row {
+                        title: _("AAGUID");
+                        subtitle-selectable: true;
+
+                        styles [
+                          "property",
+                        ]
+                      }
+
+                      Adw.ActionRow firmware_row {
+                        title: _("Firmware");
+
+                        styles [
+                          "property",
+                        ]
+                      }
+
+                      Adw.ActionRow reader_row {
+                        title: _("Reader");
+                        subtitle-selectable: true;
+
+                        styles [
+                          "property",
+                        ]
+                      }
+                    }
+                  };
+                }
+              };
+            };
+          }
+
+          Adw.NavigationPage passkeys_nav_page {
+            title: _("Passkeys");
+            tag: "passkeys";
+
+            child: Adw.ToolbarView {
+              [top]
+              Adw.HeaderBar {}
+
+              content: Stack passkeys_stack {
+                StackPage {
+                  name: "list";
+
+                  child: Adw.PreferencesPage passkeys_page {};
+                }
+
+                StackPage {
+                  name: "empty";
+
+                  child: Adw.StatusPage {
+                    icon-name: "dialog-password-symbolic";
+                    title: _("No Passkeys");
+                    description: _("Passkeys that sites save on this key will appear here.");
+                  };
+                }
+              };
+            };
+          }
         };
       };
     };
