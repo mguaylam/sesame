@@ -4,8 +4,8 @@
 
 Each screenshot runs Sésame in demo mode, built in _flatpak by
 flatpak-builder, in a headless GNOME Shell on a private D-Bus session with
-settings of its own: the desktop, its settings and any real key are left
-alone. Keys are pressed through the shell's remote desktop interface.
+settings of its own: the desktop and its settings are left alone, and the
+app can reach no USB key and no smart card service. Keys are pressed through the shell's remote desktop interface.
 
 Needs gnome-shell, dbus-run-session and PyGObject on the host.
 """
@@ -112,7 +112,10 @@ def scenario(name):
             app = subprocess.Popen(
                 ['flatpak', 'build', '--with-appdir', '--env=SESAME_DEMO=1', '--env=LANG=en_US.UTF-8',
                  f'--env=ADW_DEBUG_COLOR_SCHEME={scheme}', '--env=GTK_A11Y=none', '--socket=wayland',
-                 '--share=ipc', '--socket=session-bus', '--device=dri', '_flatpak', 'sesame'],
+                 '--share=ipc', '--socket=session-bus',
+                 # The demo mode opens nothing, but flatpak build would let the
+                 # app reach every USB key and the smart card service: shut both.
+                 '--nodevice=all', '--nosocket=pcsc', '_flatpak', 'sesame'],
                 cwd=REPO, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
                 time.sleep(6)
