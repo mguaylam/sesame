@@ -58,10 +58,10 @@ L, Rt = (30, 1), (98, -1)
 left, right = leaf(*L), leaf(*Rt)
 free_l, free_r = left[-1], right[-1]
 
-# The chip on the right leaf, across from the lock and at its height,
+# The chip on the right leaf, in the middle of its panel and at the lock's height,
 # with the contacts of a real one: three columns, the outer ones in three
 # pads, the middle one in two.
-cx0, cx1, cy0, cy1 = 70, 82, 70.5, 81.5
+cx0, cx1, cy0, cy1 = 75, 86, 70.5, 81.5
 w, h = cx1 - cx0, cy1 - cy0
 lines = [((cx0 + w / 3, cy0), (cx0 + w / 3, cy1)), ((cx0 + 2 * w / 3, cy0), (cx0 + 2 * w / 3, cy1)),
          ((cx0, cy0 + h / 3), (cx0 + w / 3, cy0 + h / 3)), ((cx0, cy0 + 2 * h / 3), (cx0 + w / 3, cy0 + 2 * h / 3)),
