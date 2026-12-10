@@ -626,6 +626,11 @@ impl SesameWindow {
                     .valign(gtk::Align::Center)
                     .css_classes(["flat"])
                     .build();
+                delete.update_property(&[gtk::accessible::Property::Label(
+                    &gettext("Delete the passkey of {account} for {site}")
+                        .replace("{account}", &account)
+                        .replace("{site}", &site),
+                )]);
                 let id = credential.id;
                 delete.connect_clicked(glib::clone!(
                     #[weak(rename_to = window)]
