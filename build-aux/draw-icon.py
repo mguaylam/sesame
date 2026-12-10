@@ -58,18 +58,23 @@ L, Rt = (30, 1), (98, -1)
 left, right = leaf(*L), leaf(*Rt)
 free_l, free_r = left[-1], right[-1]
 
-# The chip on the right leaf, near its free edge, and its contacts.
-cx0, cx1, cy0, cy1 = 72, 88, 69, 82
+# The chip on the right leaf, across from the lock and at its height,
+# with the contacts of a real one: three columns, the outer ones in three
+# pads, the middle one in two.
+cx0, cx1, cy0, cy1 = 70, 82, 70.5, 81.5
+w, h = cx1 - cx0, cy1 - cy0
+lines = [((cx0 + w / 3, cy0), (cx0 + w / 3, cy1)), ((cx0 + 2 * w / 3, cy0), (cx0 + 2 * w / 3, cy1)),
+         ((cx0, cy0 + h / 3), (cx0 + w / 3, cy0 + h / 3)), ((cx0, cy0 + 2 * h / 3), (cx0 + w / 3, cy0 + 2 * h / 3)),
+         ((cx0 + 2 * w / 3, cy0 + h / 3), (cx1, cy0 + h / 3)), ((cx0 + 2 * w / 3, cy0 + 2 * h / 3), (cx1, cy0 + 2 * h / 3)),
+         ((cx0 + w / 3, cy0 + h / 2), (cx0 + 2 * w / 3, cy0 + h / 2))]
+contacts = ' '.join(path([project(*Rt, *a), project(*Rt, *b)], close=False) for a, b in lines)
+
+
 def rounded(x0, x1, y0, y1, r):
     corners = ((x1 - r, y0 + r, 270), (x1 - r, y1 - r, 0), (x0 + r, y1 - r, 90), (x0 + r, y0 + r, 180))
     return [p for cx, cy, a in corners for p in circle(cx, cy, r, a, a + 90, 6)]
 
-chip = [project(*Rt, x, y) for x, y in rounded(cx0, cx1, cy0, cy1, 2.8)]
-mx, my = (cx0 + cx1) / 2, (cy0 + cy1) / 2
-lines = [((cx0, my), (cx1, my)), ((mx, cy0), (mx, cy1)),
-         ((cx0, cy0 + 3.5), (cx0 + 4.5, cy0 + 3.5)), ((cx1 - 4.5, cy0 + 3.5), (cx1, cy0 + 3.5)),
-         ((cx0, cy1 - 3.5), (cx0 + 4.5, cy1 - 3.5)), ((cx1 - 4.5, cy1 - 3.5), (cx1, cy1 - 3.5))]
-contacts = ' '.join(path([project(*Rt, *a), project(*Rt, *b)], close=False) for a, b in lines)
+chip = [project(*Rt, x, y) for x, y in rounded(cx0, cx1, cy0, cy1, 2.4)]
 
 # The lock on the left leaf: a plate with rounded ends and a keyhole.
 def on_left(points):
@@ -78,6 +83,27 @@ def on_left(points):
 px, top, bottom, half = 56.5, 70.5, 81.5, 2.6
 plate = on_left(circle(px, top, half, 180, 360) + circle(px, bottom, half, 0, 180))
 keyhole = on_left(circle(px, 75, 1.25, 120, 420) + [(px + .9, 78.6), (px - .9, 78.6)])
+
+# The floor inside: boards running away from the threshold to the
+# vanishing point, fading into the light at the back.
+FAR = 90
+def toward_vp(x, y=BOTTOM, to=FAR):
+    t = (y - to) / (y - HORIZON)
+    return x + (CX - x) * t, to
+
+board_lines = ' '.join(
+    path([(x, BOTTOM), toward_vp(x)], close=False) for x in (30 + 68 * i / 7 for i in range(1, 7)))
+# Ends of boards, staggered, along lines parallel to the threshold.
+def across(y, x):
+    """The floor point at height y on the board line that starts at x."""
+    return toward_vp(x, BOTTOM, y)
+joints = []
+for row, y in enumerate((106, 99.5, 94)):
+    for i in range(7):
+        if (i + row) % 2 == 0:
+            a, b = across(y, 30 + 68 * i / 7), across(y, 30 + 68 * (i + 1) / 7)
+            joints.append(path([a, b], close=False))
+board_joints = ' '.join(joints)
 
 print(f'''<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
   <defs>
@@ -107,9 +133,14 @@ print(f'''<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewB
       <stop offset="0" stop-color="#000" stop-opacity="0"/>
       <stop offset="1" stop-color="#000" stop-opacity=".1"/>
     </linearGradient>
-    <linearGradient id="floor" x1="0" y1="{HORIZON + (BOTTOM - HORIZON) * D / (D + R * math.sin(ANGLE)):.1f}" x2="0" y2="{BOTTOM}" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#f6d32d"/>
-      <stop offset="1" stop-color="#f9f06b"/>
+    <linearGradient id="floor" x1="0" y1="{FAR}" x2="0" y2="{BOTTOM}" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f9f06b" stop-opacity="0"/>
+      <stop offset=".45" stop-color="#e8b86b"/>
+      <stop offset="1" stop-color="#c88c4e"/>
+    </linearGradient>
+    <linearGradient id="seams" x1="0" y1="{FAR}" x2="0" y2="{BOTTOM}" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#865e3c" stop-opacity="0"/>
+      <stop offset="1" stop-color="#865e3c" stop-opacity=".7"/>
     </linearGradient>
     <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#f9f06b"/>
@@ -130,7 +161,10 @@ print(f'''<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewB
   </g>
   <path d="M33.2 43.6l-11-5M94.8 43.6l11-5M42.1 32l-7.6-9.2M85.9 32l7.6-9.2" stroke="#b5835a" stroke-opacity=".55" stroke-width="2.4"/>
   <path d="M30 112V58a34 34 0 0 1 68 0v54z" fill="url(#glow)"/>
-  <path d="{path([(30, 112), free_l, free_r, (98, 112)])}" fill="url(#floor)"/>
+  <g clip-path="url(#doorway)">
+    <rect x="29" y="{FAR}" width="70" height="{BOTTOM - FAR}" fill="url(#floor)"/>
+    <path d="{board_lines} {board_joints}" stroke="url(#seams)" stroke-width=".8" fill="none"/>
+  </g>
   <!-- The frame is in front of the doors, and hides what they show past it.
        The doors reach a little behind the stone, so that no light shows
        between them and its edge. -->
