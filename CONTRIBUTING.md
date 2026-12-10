@@ -1,0 +1,93 @@
+# Contributing to Sésame
+
+Thank you for helping. This project follows the
+[GNOME Code of Conduct](https://conduct.gnome.org/).
+
+## Reporting a problem
+
+Open an issue with the version of Sésame, how it was installed, the key or
+card and how it is connected (USB, contact reader, contactless), and what
+happened. Never include a PIN, a PIN token, a serial number, or a full APDU
+trace.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `ctap2/` | `sesame-ctap2`, a small synchronous CTAP 2.1 client with no GTK dependency |
+| `iso7816/` | `sesame-iso7816`, OpenPGP and PIV PIN management over APDUs |
+| `src/` | the application (gtk4-rs, libadwaita) |
+| `data/` | Blueprint UI, icons, desktop entry, metainfo, GSettings schema |
+| `po/` | translations |
+| `build-aux/flatpak/` | the Flatpak manifest |
+
+## Building
+
+Sésame is built as a Flatpak against the GNOME 51 runtime, offline, from
+vendored crates:
+
+```sh
+cargo vendor          # once, and after any dependency change
+flatpak-builder --user --install --force-clean _flatpak build-aux/flatpak/io.github.mguaylam.Sesame.json
+flatpak run io.github.mguaylam.Sesame
+```
+
+GNOME Builder can build and run it from the same manifest once `cargo vendor`
+has run. The build runs the tests and validates the desktop entry, metainfo
+and schema.
+
+### Working without rebuilding the Flatpak
+
+The GNOME SDK has no pcsc-lite, but the Flatpak build leaves the client
+library in `_flatpak/files/lib`. Point `pcsc-sys` at it and run Cargo inside
+the SDK:
+
+```sh
+flatpak run --socket=pcsc --filesystem="$PWD" --cwd="$PWD" --command=sh org.gnome.Sdk//51 -c '
+  export PATH=$PATH:/usr/lib/sdk/rust-stable/bin CARGO_HOME=$PWD/.flatpak/cargo
+  export PCSC_LIB_DIR=$PWD/_flatpak/files/lib LD_LIBRARY_PATH=$PWD/_flatpak/files/lib
+  cargo test --workspace --target-dir .flatpak/target
+  cargo clippy --workspace --all-targets --target-dir .flatpak/target'
+```
+
+In the same environment, two examples read real keys without ever asking for
+a PIN or writing:
+
+- `cargo run -p sesame-ctap2 --example probe` lists USB keys and readers and
+  prints what each FIDO2 key reports, including the attempts left.
+- `cargo run -p sesame-iso7816 --example status` prints the OpenPGP and PIV
+  counters of each card.
+
+### Tests without a card
+
+The CTAP2 tests run against an in-memory authenticator written from the
+specification and FIDO2Applet's behaviour: it checks every MAC, counts wrong
+PINs like a real key and records each request. The OpenPGP and PIV tests do
+the same with in-memory applications that follow the specifications and
+SmartPGP.
+
+## Rules for changes
+
+- Code, comments, commit messages and pull requests are in English.
+- Run the tests and `cargo clippy` before opening a pull request.
+- Anything that writes to a key must go through a confirmation: take a
+  `confirm::Confirmed` value, which only the confirmation dialog builds.
+- Never log a PIN, a PIN token, a shared secret, or the data of an APDU that
+  carries one. Keep secrets in `Zeroizing` buffers.
+- Never retry a PIN, and show the attempts left before every entry.
+- `authenticatorReset` stays out.
+
+## Translating
+
+Translations live in `po/`. To add a language, add its code to `po/LINGUAS`
+and create its catalog from the template:
+
+```sh
+meson setup _build
+meson compile -C _build sesame-pot
+msginit -i po/sesame.pot -o po/<code>.po -l <code>
+```
+
+To update one after strings change, run `meson compile -C _build
+sesame-update-po`. UI strings are written in English; the French
+translation is maintained with the code.

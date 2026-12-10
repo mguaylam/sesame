@@ -1,95 +1,82 @@
+<div align="center">
+
+<img src="data/icons/hicolor/scalable/apps/io.github.mguaylam.Sesame.svg" width="128" height="128" alt="">
+
 # Sésame
 
-Sésame is a GNOME app for managing FIDO2 security keys: see what a key
-supports, set or change its PIN, choose whether it asks for the PIN every
-time, and review or delete the passkeys it stores.
+Manage your security keys
+
+[![CI](https://github.com/mguaylam/sesame/actions/workflows/ci.yml/badge.svg)](https://github.com/mguaylam/sesame/actions/workflows/ci.yml)
+
+</div>
+
+Sésame is a GNOME app for FIDO2 security keys and smart cards. It shows what
+a key supports, sets or changes its PIN, lists and deletes the passkeys it
+stores, and chooses whether it asks for the PIN every time.
+
 It talks to USB keys over HID and to cards over PC/SC, so it also works with
 Java Cards running [FIDO2Applet](https://github.com/BryanJacobs/FIDO2Applet)
-in an ordinary smart card reader.
+in an ordinary smart card reader. On cards, it also manages the PINs of the
+OpenPGP application, as used by GnuPG, and of the PIV application.
 
-On cards, it also changes the PINs of the OpenPGP application (user and admin
-PIN, as used by GnuPG) and of the PIV application (PIN and PUK), unblocks
-the user PIN or the PIV PIN, and sets whether OpenPGP signatures need the
-PIN each time.
+## Features
 
-Every write to a key asks for confirmation, the PIN is never stored, and the
-app cannot reset a key.
+- See the versions, algorithms, extensions and room left of a FIDO2 key
+- Set or change the FIDO2 PIN, always with the attempts left in sight
+- List the passkeys on a key by site, and delete the ones you no longer use
+- Choose whether the key asks for the PIN on every use
+- Change the OpenPGP user and admin PINs, unblock the user PIN, and choose
+  whether each signature needs the PIN
+- Change the PIV PIN and PUK, and unblock the PIN
+- Follow keys and cards as they come and go, contact and contactless
+- Show a card once even when a bridge such as
+  [fido2-hid-bridge](https://github.com/BryanJacobs/fido2-hid-bridge) also
+  presents it as a USB key
 
 ## Security
 
-- A write (setting, changing or unblocking a PIN, deleting a passkey) reaches the card
-  only after a confirmation dialog: the worker accepts writes wrapped in a
-  `Confirmed` value that only that dialog can build.
-- The attempts left are read and shown before every PIN entry, and a PIN is
-  sent once per click, never retried by the app.
-- PINs, shared secrets and PIN tokens live in buffers that are wiped when
-  dropped and hidden from `Debug`. PIN tokens stay on the worker thread and
-  are dropped when the passkeys page closes, when the card goes away and when
-  the window closes. Logs carry command names, status codes and lengths only.
-- `sesame-ctap2` has no `authenticatorReset`. Of `authenticatorConfig` it
-  only has the alwaysUv toggle, which it sends only when the current value
-  differs from the one asked for, and checks afterwards.
-- Switching a setting (alwaysUv, the OpenPGP signature PIN policy) asks for
-  confirmation first, then for the PIN that the card requires.
-- `sesame-iso7816` checks a new OpenPGP or PIV secret before sending it,
-  asks the card to forget a validated PIN after every operation, and refuses
-  OpenPGP cards that derive PINs with a KDF rather than send them wrong.
+Sésame writes to a key only after you confirm, never keeps a PIN, and cannot
+reset a key.
 
-FIDO2Applet invalidates the PIN token after every write, so deleting a second
-passkey asks for the PIN again. Reading the OpenPGP or PIV counters selects
-another applet, which also ends the FIDO2 PIN token.
+- Every write (a PIN, a setting, a deletion) asks for confirmation first. The
+  thread that talks to cards only accepts writes wrapped in a value that the
+  confirmation dialog alone can build.
+- The attempts left are read and shown before every PIN entry. A PIN is sent
+  once per click and never retried by the app.
+- PINs, shared secrets and PIN tokens are wiped from memory once used. PIN
+  tokens never leave the thread that talks to cards, and are dropped when the
+  passkeys page closes, when the key goes away and when the window closes.
+- Logs carry command names, status codes and lengths, never PINs or tokens.
+- There is no `authenticatorReset`. Of `authenticatorConfig`, only the
+  alwaysUv toggle is used, and only when the current value differs from the
+  one asked for.
 
-PIV has no standard way to read the PUK counter: Sésame says so instead of
-showing a number, and reports the count the card gives after a wrong PUK.
+## Installing
 
-## Layout
-
-| Path | What |
-|---|---|
-| `ctap2/` | `sesame-ctap2`, a small synchronous CTAP 2.1 client with no GTK dependency |
-| `iso7816/` | `sesame-iso7816`, OpenPGP and PIV PIN management over APDUs |
-| `src/` | the application (gtk4-rs, libadwaita) |
-| `data/` | Blueprint UI, icons, desktop entry, metainfo, GSettings schema |
-| `po/` | translations |
-
-## Building
-
-Sésame is built as a Flatpak against the GNOME 51 runtime. Dependencies are
-vendored so that the build runs offline:
+Sésame is not on Flathub yet. Build and install it from source:
 
 ```sh
-cargo vendor          # once, and after any dependency change
-flatpak-builder --user --install --force-clean _flatpak io.github.mguaylam.Sesame.json
-flatpak run io.github.mguaylam.Sesame
+git clone https://github.com/mguaylam/sesame.git
+cd sesame
+cargo vendor
+flatpak-builder --user --install --force-clean _flatpak build-aux/flatpak/io.github.mguaylam.Sesame.json
 ```
 
-The Flatpak gets `--socket=pcsc` for cards and `--device=all` for USB keys:
-Flatpak has no narrower permission that covers `/dev/hidraw*`. It has no
-network access. Cards need `pcscd` on the host. The build runs the tests and validates the desktop entry,
-metainfo and schema.
+Cards need `pcscd` running on the host. The Flatpak has no network access.
 
-### Working on the code without rebuilding the Flatpak
+## Contributing
 
-The GNOME SDK has no pcsc-lite, but the Flatpak build leaves the client
-library in `_flatpak/files/lib`. Point `pcsc-sys` at it and run Cargo inside
-the SDK:
+Bug reports and pull requests are welcome. See
+[CONTRIBUTING.md](CONTRIBUTING.md) to build Sésame, run the tests without a
+card, and translate it.
 
-```sh
-flatpak run --socket=pcsc --filesystem="$PWD" --cwd="$PWD" --command=sh org.gnome.Sdk//51 -c '
-  export PATH=$PATH:/usr/lib/sdk/rust-stable/bin CARGO_HOME=$PWD/.flatpak/cargo
-  export PCSC_LIB_DIR=$PWD/_flatpak/files/lib LD_LIBRARY_PATH=$PWD/_flatpak/files/lib
-  cargo test --workspace --target-dir .flatpak/target
-  cargo clippy --workspace --all-targets --target-dir .flatpak/target'
-```
+Please never post a PIN, a PIN token, or a serial number in an issue.
 
-`cargo run -p sesame-ctap2 --example probe` (same environment) lists the
-readers and prints what each FIDO card reports, including the attempts left.
-It never asks for a PIN and never writes.
+## Code of Conduct
 
-The CTAP2 tests run against an in-memory authenticator written from the
-specification: it checks every MAC, counts wrong PINs like a real key and
-records each request, so no card is needed.
+This project follows the [GNOME Code of Conduct](https://conduct.gnome.org/).
 
 ## License
 
-GPL-3.0-or-later. See [COPYING](COPYING).
+Sésame is licensed under the GNU General Public License, version 3 or later.
+See [COPYING](COPYING).
