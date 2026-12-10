@@ -1,79 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
   <defs>
-    <linearGradient id="stone" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#e3c9ae"/>
-      <stop offset="1" stop-color="#cdab8f"/>
-    </linearGradient>
-    <linearGradient id="lip" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#986a44"/>
-      <stop offset=".5" stop-color="#b5835a"/>
-      <stop offset="1" stop-color="#986a44"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="64" cy="78" r="44" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#fffbe0"/>
-      <stop offset=".35" stop-color="#f9f06b"/>
-      <stop offset="1" stop-color="#f5c211"/>
-    </radialGradient>
-    <linearGradient id="door" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#62a0ea"/>
-      <stop offset="1" stop-color="#1c71d8"/>
-    </linearGradient>
-    <linearGradient id="shade-left" x1="30" y1="0" x2="52.2" y2="0" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#000" stop-opacity="0"/>
-      <stop offset="1" stop-color="#000" stop-opacity=".2"/>
-    </linearGradient>
-    <linearGradient id="shade-right" x1="98" y1="0" x2="75.8" y2="0" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#000" stop-opacity="0"/>
-      <stop offset="1" stop-color="#000" stop-opacity=".1"/>
-    </linearGradient>
-    <linearGradient id="floor" x1="0" y1="90" x2="0" y2="112" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#f9f06b" stop-opacity="0"/>
-      <stop offset=".45" stop-color="#e8b86b"/>
-      <stop offset="1" stop-color="#c88c4e"/>
-    </linearGradient>
-    <linearGradient id="seams" x1="0" y1="90" x2="0" y2="112" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#865e3c" stop-opacity="0"/>
-      <stop offset="1" stop-color="#865e3c" stop-opacity=".7"/>
-    </linearGradient>
-    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#f9f06b"/>
-      <stop offset="1" stop-color="#e5a50a"/>
-    </linearGradient>
-    <clipPath id="doorway">
-      <path d="M29 112V58a35 35 0 0 1 70 0v54z"/>
-    </clipPath>
-    <clipPath id="frame">
-      <path d="M18 112V58a46 46 0 0 1 92 0v54z"/>
-    </clipPath>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#62a0ea"/><stop offset="1" stop-color="#1c71d8"/></linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f9f06b"/><stop offset="1" stop-color="#e5a50a"/></linearGradient>
   </defs>
-  <path d="M18 118V64a46 46 0 0 1 92 0v54z" fill="url(#lip)"/>
-  <path d="M18 112V58a46 46 0 0 1 92 0v54z" fill="url(#stone)"/>
-  <g clip-path="url(#frame)" fill="#b5835a" fill-opacity=".45">
-    <path d="M57 10h14l-2 15h-10z"/>
-    <path d="M18 70h12v3H18zM98 70h12v3H98zM18 92h12v3H18zM98 92h12v3H98z"/>
-  </g>
-  <path d="M33.2 43.6l-11-5M94.8 43.6l11-5M42.1 32l-7.6-9.2M85.9 32l7.6-9.2" stroke="#b5835a" stroke-opacity=".55" stroke-width="2.4"/>
-  <path d="M30 112V58a34 34 0 0 1 68 0v54z" fill="url(#glow)"/>
-  <g clip-path="url(#doorway)">
-    <rect x="29" y="90" width="70" height="22" fill="url(#floor)"/>
-    <path d="M39.71 112.00 L50.40 90.00 M49.43 112.00 L55.84 90.00 M59.14 112.00 L61.28 90.00 M68.86 112.00 L66.72 90.00 M78.57 112.00 L72.16 90.00 M88.29 112.00 L77.60 90.00 M34.08 106.00 L42.63 106.00 M51.18 106.00 L59.73 106.00 M68.27 106.00 L76.82 106.00 M85.37 106.00 L93.92 106.00 M45.79 99.50 L53.07 99.50 M60.36 99.50 L67.64 99.50 M74.93 99.50 L82.21 99.50 M42.24 94.00 L48.46 94.00 M54.67 94.00 L60.89 94.00 M67.11 94.00 L73.33 94.00 M79.54 94.00 L85.76 94.00" stroke="url(#seams)" stroke-width=".8" fill="none"/>
-  </g>
-  <!-- The frame is in front of the doors, and hides what they show past it.
-       The doors reach a little behind the stone, so that no light shows
-       between them and its edge. -->
-  <g clip-path="url(#doorway)">
-  <path d="M29 112V40h2v72zM97 112V40h2v72z" fill="url(#door)"/>
-  <path d="M30.00 112.00 L30.00 58.00 L30.70 50.52 L31.39 47.58 L32.07 45.42 L32.74 43.68 L33.41 42.21 L34.06 40.95 L34.71 39.84 L35.35 38.86 L35.98 37.98 L36.60 37.20 L37.21 36.49 L37.82 35.85 L38.42 35.27 L39.01 34.75 L39.59 34.28 L40.17 33.86 L40.74 33.48 L41.30 33.13 L41.86 32.83 L42.41 32.55 L42.95 32.31 L43.49 32.10 L44.02 31.92 L44.54 31.77 L45.06 31.64 L45.57 31.53 L46.08 31.45 L46.58 31.39 L47.07 31.35 L47.56 31.33 L48.05 31.33 L48.52 31.35 L49.00 31.38 L49.47 31.44 L49.93 31.51 L50.39 31.60 L50.84 31.71 L51.29 31.83 L51.73 31.96 L52.17 32.12 L52.17 101.32Z" fill="url(#door)"/>
-  <path d="M30.00 112.00 L30.00 58.00 L30.70 50.52 L31.39 47.58 L32.07 45.42 L32.74 43.68 L33.41 42.21 L34.06 40.95 L34.71 39.84 L35.35 38.86 L35.98 37.98 L36.60 37.20 L37.21 36.49 L37.82 35.85 L38.42 35.27 L39.01 34.75 L39.59 34.28 L40.17 33.86 L40.74 33.48 L41.30 33.13 L41.86 32.83 L42.41 32.55 L42.95 32.31 L43.49 32.10 L44.02 31.92 L44.54 31.77 L45.06 31.64 L45.57 31.53 L46.08 31.45 L46.58 31.39 L47.07 31.35 L47.56 31.33 L48.05 31.33 L48.52 31.35 L49.00 31.38 L49.47 31.44 L49.93 31.51 L50.39 31.60 L50.84 31.71 L51.29 31.83 L51.73 31.96 L52.17 32.12 L52.17 101.32Z" fill="url(#shade-left)"/>
-  <path d="M34.75 102.08 L34.75 60.09 L35.18 60.10 L35.61 60.11 L36.03 60.12 L36.45 56.43 L36.87 53.89 L37.28 52.18 L37.69 50.83 L38.10 49.71 L38.51 48.73 L38.91 47.87 L39.30 47.11 L39.70 46.41 L40.09 45.79 L40.47 45.21 L40.86 44.68 L41.24 44.20 L41.61 43.76 L41.99 43.35 L42.36 42.97 L42.73 42.62 L43.09 42.29 L43.46 42.00 L43.82 41.72 L44.17 41.47 L44.53 41.24 L44.88 41.02 L45.23 40.83 L45.57 40.65 L45.92 40.49 L46.26 40.35 L46.59 40.22 L46.93 40.10 L47.26 40.00 L47.59 39.92 L47.92 39.85 L48.24 39.78 L48.57 39.74 L48.89 39.70 L49.20 39.67 L49.52 39.66 L49.52 96.10Z" fill="none" stroke="#1a5fb4" stroke-opacity=".6" stroke-width="1.8" stroke-linejoin="round"/>
-  <path d="M46.64 69.14 L46.65 68.85 L46.69 68.57 L46.75 68.29 L46.84 68.03 L46.95 67.79 L47.08 67.57 L47.23 67.37 L47.39 67.20 L47.57 67.07 L47.75 66.96 L47.94 66.90 L48.13 66.87 L48.32 66.88 L48.51 66.92 L48.69 67.00 L48.86 67.11 L49.02 67.26 L49.16 67.43 L49.28 67.63 L49.38 67.86 L49.47 68.10 L49.53 68.35 L49.56 68.62 L49.57 68.90 L49.57 77.82 L49.56 78.10 L49.53 78.38 L49.47 78.65 L49.38 78.91 L49.28 79.17 L49.16 79.40 L49.02 79.61 L48.86 79.80 L48.69 79.96 L48.51 80.09 L48.32 80.18 L48.13 80.24 L47.94 80.26 L47.75 80.25 L47.57 80.19 L47.39 80.11 L47.23 79.98 L47.08 79.83 L46.95 79.64 L46.84 79.42 L46.75 79.19 L46.69 78.93 L46.65 78.66 L46.64 78.37Z" fill="url(#gold)"/>
-  <path d="M47.78 73.67 L47.65 73.55 L47.55 73.40 L47.47 73.21 L47.43 73.00 L47.42 72.77 L47.44 72.55 L47.50 72.33 L47.59 72.13 L47.70 71.96 L47.83 71.83 L47.98 71.74 L48.13 71.70 L48.28 71.70 L48.43 71.76 L48.56 71.86 L48.67 72.00 L48.75 72.18 L48.81 72.38 L48.83 72.60 L48.82 72.82 L48.78 73.04 L48.71 73.24 L48.61 73.43 L48.48 73.57 L48.64 75.62 L47.62 75.78Z" fill="#865e3c"/>
-  <path d="M98.00 112.00 L98.00 58.00 L97.30 50.52 L96.61 47.58 L95.93 45.42 L95.26 43.68 L94.59 42.21 L93.94 40.95 L93.29 39.84 L92.65 38.86 L92.02 37.98 L91.40 37.20 L90.79 36.49 L90.18 35.85 L89.58 35.27 L88.99 34.75 L88.41 34.28 L87.83 33.86 L87.26 33.48 L86.70 33.13 L86.14 32.83 L85.59 32.55 L85.05 32.31 L84.51 32.10 L83.98 31.92 L83.46 31.77 L82.94 31.64 L82.43 31.53 L81.92 31.45 L81.42 31.39 L80.93 31.35 L80.44 31.33 L79.95 31.33 L79.48 31.35 L79.00 31.38 L78.53 31.44 L78.07 31.51 L77.61 31.60 L77.16 31.71 L76.71 31.83 L76.27 31.96 L75.83 32.12 L75.83 101.32Z" fill="url(#door)"/>
-  <path d="M98.00 112.00 L98.00 58.00 L97.30 50.52 L96.61 47.58 L95.93 45.42 L95.26 43.68 L94.59 42.21 L93.94 40.95 L93.29 39.84 L92.65 38.86 L92.02 37.98 L91.40 37.20 L90.79 36.49 L90.18 35.85 L89.58 35.27 L88.99 34.75 L88.41 34.28 L87.83 33.86 L87.26 33.48 L86.70 33.13 L86.14 32.83 L85.59 32.55 L85.05 32.31 L84.51 32.10 L83.98 31.92 L83.46 31.77 L82.94 31.64 L82.43 31.53 L81.92 31.45 L81.42 31.39 L80.93 31.35 L80.44 31.33 L79.95 31.33 L79.48 31.35 L79.00 31.38 L78.53 31.44 L78.07 31.51 L77.61 31.60 L77.16 31.71 L76.71 31.83 L76.27 31.96 L75.83 32.12 L75.83 101.32Z" fill="url(#shade-right)"/>
-  <path d="M93.25 102.08 L93.25 60.09 L92.82 60.10 L92.39 60.11 L91.97 60.12 L91.55 56.43 L91.13 53.89 L90.72 52.18 L90.31 50.83 L89.90 49.71 L89.49 48.73 L89.09 47.87 L88.70 47.11 L88.30 46.41 L87.91 45.79 L87.53 45.21 L87.14 44.68 L86.76 44.20 L86.39 43.76 L86.01 43.35 L85.64 42.97 L85.27 42.62 L84.91 42.29 L84.54 42.00 L84.18 41.72 L83.83 41.47 L83.47 41.24 L83.12 41.02 L82.77 40.83 L82.43 40.65 L82.08 40.49 L81.74 40.35 L81.41 40.22 L81.07 40.10 L80.74 40.00 L80.41 39.92 L80.08 39.85 L79.76 39.78 L79.43 39.74 L79.11 39.70 L78.80 39.67 L78.48 39.66 L78.48 96.10Z" fill="none" stroke="#1a5fb4" stroke-opacity=".6" stroke-width="1.8" stroke-linejoin="round"/>
-  <path d="M87.29 69.62 L87.71 69.73 L88.10 69.98 L88.44 70.36 L88.70 70.83 L88.87 71.37 L88.92 71.95 L88.92 77.60 L88.87 78.16 L88.70 78.66 L88.44 79.07 L88.10 79.35 L87.71 79.49 L87.29 79.49 L83.34 78.74 L82.96 78.60 L82.61 78.33 L82.31 77.96 L82.08 77.49 L81.94 76.98 L81.89 76.45 L81.89 71.21 L81.94 70.69 L82.08 70.21 L82.31 69.81 L82.61 69.51 L82.96 69.34 L83.34 69.30Z" fill="url(#gold)"/>
-  <path d="M84.12 69.36 L84.12 78.89 M86.46 69.55 L86.46 79.33 M81.89 72.28 L84.12 72.54 M81.89 75.38 L84.12 75.72 M86.46 72.81 L88.92 73.10 M86.46 76.07 L88.92 76.45 M84.12 74.13 L86.46 74.44" stroke="#c88800" stroke-width=".9" fill="none"/>
-  </g>
-  <!-- The edge of the stone, all on the stone's side of the doorway. -->
-  <path d="M29 112V58a35 35 0 0 1 70 0v54" fill="none" stroke="#a47552" stroke-width="2"/>
+  <rect x="12" y="38" width="104" height="66" rx="11" fill="#1a5fb4"/>
+  <rect x="12" y="31" width="104" height="66" rx="11" fill="url(#card)"/>
+  <rect x="12.5" y="31.5" width="103" height="65" rx="10.5" fill="none" stroke="#fff" stroke-opacity=".25"/>
+  <rect x="25" y="46" width="28" height="23" rx="4.5" fill="url(#gold)"/>
+  <path d="M34.3 46v23M43.7 46v23M25 53.7h9.3M25 61.3h9.3M43.7 53.7H53M43.7 61.3H53M34.3 57.5h9.4" stroke="#c88800" stroke-width="1.1"/>
+  <path d="M90 47a13 13 0 0 1 0 20M96 42a20 20 0 0 1 0 30M84 52a6 6 0 0 1 0 10" fill="none" stroke="#fff" stroke-opacity=".8" stroke-width="3.2" stroke-linecap="round"/>
+  <rect x="25" y="78" width="50" height="5" rx="2.5" fill="#fff" fill-opacity=".55"/>
+  <rect x="25" y="87" width="30" height="4" rx="2" fill="#fff" fill-opacity=".35"/>
 </svg>
