@@ -4,7 +4,7 @@ use ciborium::Value;
 use zeroize::Zeroizing;
 
 use crate::cbor::{self, Fields, ValueExt};
-use crate::credentials::{Credential, CredentialsMetadata, RelyingParty};
+use crate::credentials::{Credential, CredentialId, CredentialsMetadata, RelyingParty};
 use crate::error::{Error, Result};
 use crate::info::AuthenticatorInfo;
 use crate::pin::{Permissions, Pin, PinProtocol, PinRetries, PinToken};
@@ -15,6 +15,8 @@ use crate::transport::{Channel, Command, Transport};
 mod client_pin {
     pub const GET_PIN_RETRIES: i64 = 0x01;
     pub const GET_KEY_AGREEMENT: i64 = 0x02;
+    pub const SET_PIN: i64 = 0x03;
+    pub const CHANGE_PIN: i64 = 0x04;
     pub const GET_PIN_TOKEN: i64 = 0x05;
     pub const GET_PIN_UV_AUTH_TOKEN_USING_PIN_WITH_PERMISSIONS: i64 = 0x09;
 }
@@ -26,6 +28,7 @@ mod cred_mgmt {
     pub const ENUMERATE_RPS_GET_NEXT_RP: u8 = 0x03;
     pub const ENUMERATE_CREDENTIALS_BEGIN: u8 = 0x04;
     pub const ENUMERATE_CREDENTIALS_GET_NEXT_CREDENTIAL: u8 = 0x05;
+    pub const DELETE_CREDENTIAL: u8 = 0x06;
 }
 
 /// An authenticator reached through a [`Transport`].
@@ -189,6 +192,88 @@ impl<T: Transport> Authenticator<T> {
         })
     }
 
+    /// Sets the first PIN of an authenticator that has none.
+    ///
+    /// This writes to the authenticator.
+    pub fn set_pin(&mut self, new: &Pin) -> Result<()> {
+        let protocol = self.info.preferred_pin_protocol().ok_or(Error::Unsupported("a PIN"))?;
+        if self.info.pin_is_set() {
+            return Err(Error::Status(Status::NotAllowed));
+        }
+        new.check_new(self.info.min_pin_length())?;
+        run(&mut self.transport, |channel| {
+            let (platform_key, shared) = key_agreement(channel, protocol)?;
+            let new_pin_enc = shared.encrypt(&new.padded()[..])?;
+            let request = cbor::map(vec![
+                (0x01, cbor::int(protocol.number().into())),
+                (0x02, cbor::int(client_pin::SET_PIN)),
+                (0x03, platform_key),
+                (0x04, cbor::bytes(&shared.authenticate(&new_pin_enc))),
+                (0x05, cbor::bytes(&new_pin_enc)),
+            ]);
+            call_raw(channel, Command::ClientPin, &cbor::encode(&request)).map(drop)
+        })?;
+        self.pin_was_set();
+        Ok(())
+    }
+
+    /// Replaces the PIN.
+    ///
+    /// A wrong `current` PIN uses up an attempt and fails with
+    /// [`Status::PinInvalid`]; this method never retries. Every PIN token
+    /// becomes invalid. This writes to the authenticator.
+    pub fn change_pin(&mut self, current: &Pin, new: &Pin) -> Result<()> {
+        let protocol = self.info.preferred_pin_protocol().ok_or(Error::Unsupported("a PIN"))?;
+        if !self.info.pin_is_set() {
+            return Err(Error::Status(Status::PinNotSet));
+        }
+        // Not every authenticator checks its own minimum when changing.
+        new.check_new(self.info.min_pin_length())?;
+        run(&mut self.transport, |channel| {
+            let (platform_key, shared) = key_agreement(channel, protocol)?;
+            let new_pin_enc = shared.encrypt(&new.padded()[..])?;
+            let pin_hash_enc = shared.encrypt(&current.hash()[..])?;
+            let param = shared.authenticate(&[new_pin_enc.as_slice(), &pin_hash_enc].concat());
+            let request = cbor::map(vec![
+                (0x01, cbor::int(protocol.number().into())),
+                (0x02, cbor::int(client_pin::CHANGE_PIN)),
+                (0x03, platform_key),
+                (0x04, cbor::bytes(&param)),
+                (0x05, cbor::bytes(&new_pin_enc)),
+                (0x06, cbor::bytes(&pin_hash_enc)),
+            ]);
+            call_raw(channel, Command::ClientPin, &cbor::encode(&request)).map(drop)
+        })?;
+        self.pin_was_set();
+        Ok(())
+    }
+
+    /// Deletes a discoverable credential.
+    ///
+    /// Some authenticators, FIDO2Applet among them, invalidate the PIN
+    /// token after any write: the next request with it then fails with
+    /// [`Status::PinAuthInvalid`]. This writes to the authenticator.
+    pub fn delete_credential(&mut self, token: &PinToken, id: &CredentialId) -> Result<()> {
+        let command = self.credential_management_command()?;
+        run(&mut self.transport, |channel| {
+            let descriptor = cbor::text_map(vec![
+                ("id", cbor::bytes(&id.0)),
+                ("type", Value::Text("public-key".into())),
+            ]);
+            let params = cbor::map(vec![(0x02, descriptor)]);
+            let request = cred_mgmt_request(token, cred_mgmt::DELETE_CREDENTIAL, Some(params));
+            call_raw(channel, command, &cbor::encode(&request)).map(drop)
+        })
+    }
+
+    /// Records that a PIN is now set, without asking the authenticator.
+    fn pin_was_set(&mut self) {
+        self.info.options.insert("clientPin".to_owned(), true);
+        if self.info.force_pin_change.is_some() {
+            self.info.force_pin_change = Some(false);
+        }
+    }
+
     /// Gives the transport back.
     pub fn into_transport(self) -> T {
         self.transport
@@ -252,7 +337,8 @@ fn key_agreement(channel: &mut dyn Channel, protocol: PinProtocol) -> Result<(Va
     protocol.encapsulate(peer)
 }
 
-/// Sends a credential management subcommand authenticated with `token`.
+/// Sends a credential management subcommand authenticated with `token`
+/// and returns its response body.
 fn cred_mgmt_call(
     channel: &mut dyn Channel,
     command: Command,
@@ -260,6 +346,11 @@ fn cred_mgmt_call(
     subcommand: u8,
     params: Option<Value>,
 ) -> Result<Value> {
+    call(channel, command, &cred_mgmt_request(token, subcommand, params))
+}
+
+/// Builds a credential management request authenticated with `token`.
+fn cred_mgmt_request(token: &PinToken, subcommand: u8, params: Option<Value>) -> Value {
     let mut message = Zeroizing::new(vec![subcommand]);
     if let Some(params) = &params {
         message.extend_from_slice(&cbor::encode(params));
@@ -270,5 +361,5 @@ fn cred_mgmt_call(
     }
     entries.push((0x03, cbor::int(token.protocol().number().into())));
     entries.push((0x04, cbor::bytes(&token.authenticate(&message))));
-    call(channel, command, &cbor::map(entries))
+    cbor::map(entries)
 }
