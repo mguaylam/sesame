@@ -6,12 +6,16 @@ It talks to USB keys over HID and to cards over PC/SC, so it also works with
 Java Cards running [FIDO2Applet](https://github.com/BryanJacobs/FIDO2Applet)
 in an ordinary smart card reader.
 
+On cards, it also changes the PINs of the OpenPGP application (user and admin
+PIN, as used by GnuPG) and of the PIV application (PIN and PUK), and unblocks
+the user PIN or the PIV PIN.
+
 Every write to a key asks for confirmation, the PIN is never stored, and the
 app cannot reset a key.
 
 ## Security
 
-- A write (setting or changing the PIN, deleting a passkey) reaches the card
+- A write (setting, changing or unblocking a PIN, deleting a passkey) reaches the card
   only after a confirmation dialog: the worker accepts writes wrapped in a
   `Confirmed` value that only that dialog can build.
 - The attempts left are read and shown before every PIN entry, and a PIN is
@@ -21,15 +25,23 @@ app cannot reset a key.
   are dropped when the passkeys page closes, when the card goes away and when
   the window closes. Logs carry command names, status codes and lengths only.
 - `sesame-ctap2` has no `authenticatorReset` and no `authenticatorConfig`.
+- `sesame-iso7816` checks a new OpenPGP or PIV secret before sending it,
+  asks the card to forget a validated PIN after every operation, and refuses
+  OpenPGP cards that derive PINs with a KDF rather than send them wrong.
 
 FIDO2Applet invalidates the PIN token after every write, so deleting a second
-passkey asks for the PIN again.
+passkey asks for the PIN again. Reading the OpenPGP or PIV counters selects
+another applet, which also ends the FIDO2 PIN token.
+
+PIV has no standard way to read the PUK counter: Sésame says so instead of
+showing a number, and reports the count the card gives after a wrong PUK.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `ctap2/` | `sesame-ctap2`, a small synchronous CTAP 2.1 client with no GTK dependency |
+| `iso7816/` | `sesame-iso7816`, OpenPGP and PIV PIN management over APDUs |
 | `src/` | the application (gtk4-rs, libadwaita) |
 | `data/` | Blueprint UI, icons, desktop entry, metainfo, GSettings schema |
 | `po/` | translations |
