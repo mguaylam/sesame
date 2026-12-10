@@ -116,6 +116,10 @@ impl FakeAuthenticator {
     }
 
     fn client_pin(&mut self, request: Fields<'_>) -> Result<Value, u8> {
+        // Like FIDO2Applet, insist on pinUvAuthProtocol in every request.
+        if !matches!(request.get(0x01).and_then(Value::sint), Some(1 | 2)) {
+            return Err(0x14);
+        }
         let subcommand = request.get(0x02).and_then(Value::sint).ok_or(0x14u8)?;
         match subcommand {
             0x01 => Ok(cbor::map(vec![(0x03, cbor::int(self.retries as i64))])),

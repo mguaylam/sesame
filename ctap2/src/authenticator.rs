@@ -54,11 +54,14 @@ impl<T: Transport> Authenticator<T> {
 
     /// Reads the PIN retry counter. This never uses up an attempt.
     pub fn pin_retries(&mut self) -> Result<PinRetries> {
-        if !self.info.supports_pin() {
-            return Err(Error::Unsupported("a PIN"));
-        }
+        let protocol = self.info.preferred_pin_protocol().ok_or(Error::Unsupported("a PIN"))?;
         run(&mut self.transport, |channel| {
-            let request = cbor::map(vec![(0x02, cbor::int(client_pin::GET_PIN_RETRIES))]);
+            // CTAP 2.1 makes the protocol optional here, but FIDO2Applet
+            // rejects any clientPIN request that does not start with it.
+            let request = cbor::map(vec![
+                (0x01, cbor::int(protocol.number().into())),
+                (0x02, cbor::int(client_pin::GET_PIN_RETRIES)),
+            ]);
             let response = call(channel, Command::ClientPin, &request)?;
             let fields = Fields::of(&response)?;
             Ok(PinRetries {
