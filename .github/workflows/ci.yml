@@ -19,13 +19,12 @@ jobs:
       - uses: actions/checkout@v7
 
       # The manifest builds offline from vendored crates, which are not in
-      # the repository: fetch them first, with the SDK's own Cargo.
+      # the repository: fetch them first. Vendoring only downloads, so the
+      # container's own Cargo will do.
       - name: Vendor crates
         run: |
-          flatpak install -y --noninteractive flathub org.freedesktop.Sdk.Extension.rust-stable//26.08
-          flatpak run --share=network --filesystem="$PWD" --cwd="$PWD" --command=sh org.gnome.Sdk//51 -c '
-            export PATH=$PATH:/usr/lib/sdk/rust-stable/bin CARGO_HOME=/tmp/cargo-home
-            cargo vendor --locked'
+          dnf install -y --setopt=install_weak_deps=False cargo
+          cargo vendor --locked
 
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
