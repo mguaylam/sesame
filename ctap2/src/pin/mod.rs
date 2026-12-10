@@ -171,7 +171,7 @@ mod tests {
         assert_eq!(Pin::new("").unwrap_err(), PinError::Empty);
         assert_eq!(Pin::new(&"x".repeat(64)).unwrap_err(), PinError::TooLong);
         assert!(Pin::new(&"x".repeat(63)).is_ok());
-        assert_eq!(Pin::new("12\034").unwrap_err(), PinError::InvalidCharacter);
+        assert_eq!(Pin::new("12\u{0}34").unwrap_err(), PinError::InvalidCharacter);
     }
 
     #[test]
