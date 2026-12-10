@@ -1,0 +1,130 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Draws the Sésame icon: the doors are the halves of the arched doorway,
+turned on their hinges and projected, with the panel, the knob and the card
+chip drawn on them flat first, so that all share one perspective.
+
+Usage: build-aux/draw-icon.py [ANGLE] > data/icons/hicolor/scalable/apps/io.github.mguaylam.Sesame.svg
+"""
+import math, sys
+
+CX, CY, R = 64, 58, 34          # the doorway's arch
+BOTTOM = 112
+ANGLE = math.radians(float(sys.argv[1]) if len(sys.argv) > 1 else 34)
+D = 105                          # viewer distance
+HORIZON = 74
+
+def project(hinge, side, x, y):
+    """x, y on the closed leaf; side is +1 for the left leaf, -1 for the right."""
+    d = abs(x - hinge)
+    z = d * math.sin(ANGLE)
+    f = D / (D + z)
+    return hinge + side * d * math.cos(ANGLE) * f, HORIZON + (y - HORIZON) * f
+
+def arc_y(x, r=R):
+    return CY - math.sqrt(max(r * r - (x - CX) ** 2, 0))
+
+def path(points, close=True):
+    s = 'M' + ' L'.join(f'{x:.2f} {y:.2f}' for x, y in points)
+    return s + ('Z' if close else '')
+
+def leaf(hinge, side):
+    # The closed leaf: hinge from the bottom up, the arch to the middle,
+    # then down the middle.
+    pts = [(hinge, BOTTOM), (hinge, CY)]
+    for i in range(1, 41):
+        x = hinge + side * (R * i / 40)
+        pts.append((x, arc_y(x)))
+    pts.append((CX, BOTTOM))
+    return [project(hinge, side, x, y) for x, y in pts]
+
+def panel(hinge, side):
+    a, b = hinge + side * 6, CX - side * 5
+    pts = [(a, 104)]
+    for i in range(0, 41):
+        x = a + (b - a) * i / 40
+        pts.append((x, arc_y(x, R - 8) + 2))
+    pts.append((b, 104))
+    return [project(hinge, side, x, y) for x, y in pts]
+
+def quad(hinge, side, x0, x1, y0, y1):
+    return [project(hinge, side, x, y) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+
+L, Rt = (30, 1), (98, -1)
+left, right = leaf(*L), leaf(*Rt)
+free_l, free_r = left[-1], right[-1]
+
+# The chip on the right leaf, near its free edge, and its contacts.
+cx0, cx1, cy0, cy1 = 72, 88, 69, 82
+chip = quad(*Rt, cx0, cx1, cy0, cy1)
+mx, my = (cx0 + cx1) / 2, (cy0 + cy1) / 2
+lines = [((cx0, my), (cx1, my)), ((mx, cy0), (mx, cy1)),
+         ((cx0, cy0 + 3.5), (cx0 + 4.5, cy0 + 3.5)), ((cx1 - 4.5, cy0 + 3.5), (cx1, cy0 + 3.5)),
+         ((cx0, cy1 - 3.5), (cx0 + 4.5, cy1 - 3.5)), ((cx1 - 4.5, cy1 - 3.5), (cx1, cy1 - 3.5))]
+contacts = ' '.join(path([project(*Rt, *a), project(*Rt, *b)], close=False) for a, b in lines)
+
+# The knob on the left leaf.
+kx, ky = project(*L, 59, 76)
+kf = D / (D + 29 * math.sin(ANGLE))
+
+print(f'''<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="stone" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e3c9ae"/>
+      <stop offset="1" stop-color="#cdab8f"/>
+    </linearGradient>
+    <linearGradient id="lip" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#865e3c"/>
+      <stop offset=".5" stop-color="#a47552"/>
+      <stop offset="1" stop-color="#865e3c"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="64" cy="78" r="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fffbe0"/>
+      <stop offset=".35" stop-color="#f9f06b"/>
+      <stop offset="1" stop-color="#f5c211"/>
+    </radialGradient>
+    <linearGradient id="door" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#62a0ea"/>
+      <stop offset="1" stop-color="#1c71d8"/>
+    </linearGradient>
+    <linearGradient id="shade-left" x1="30" y1="0" x2="{free_l[0]:.1f}" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000" stop-opacity=".2"/>
+    </linearGradient>
+    <linearGradient id="shade-right" x1="98" y1="0" x2="{free_r[0]:.1f}" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000" stop-opacity=".1"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f9f06b"/>
+      <stop offset="1" stop-color="#e5a50a"/>
+    </linearGradient>
+    <linearGradient id="spill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f9f06b"/>
+      <stop offset="1" stop-color="#f6d32d" stop-opacity=".6"/>
+    </linearGradient>
+    <clipPath id="frame">
+      <path d="M18 112V58a46 46 0 0 1 92 0v54z"/>
+    </clipPath>
+  </defs>
+  <path d="M18 118V64a46 46 0 0 1 92 0v54z" fill="url(#lip)"/>
+  <path d="M18 112V58a46 46 0 0 1 92 0v54z" fill="url(#stone)"/>
+  <g clip-path="url(#frame)" fill="#b5835a" fill-opacity=".45">
+    <path d="M57 10h14l-2 15h-10z"/>
+    <path d="M18 70h12v3H18zM98 70h12v3H98zM18 92h12v3H18zM98 92h12v3H98z"/>
+  </g>
+  <path d="M33.2 43.6l-11-5M94.8 43.6l11-5M42.1 32l-7.6-9.2M85.9 32l7.6-9.2" stroke="#b5835a" stroke-opacity=".55" stroke-width="2.4"/>
+  <path d="M30 112V58a34 34 0 0 1 68 0v54z" fill="url(#glow)"/>
+  <path d="{path([(30, 112), free_l, free_r, (98, 112)])}" fill="#f9f06b"/>
+  <path d="{path(left)}" fill="url(#door)"/>
+  <path d="{path(left)}" fill="url(#shade-left)"/>
+  <path d="{path(panel(*L))}" fill="none" stroke="#1a5fb4" stroke-opacity=".6" stroke-width="1.8" stroke-linejoin="round"/>
+  <ellipse cx="{kx:.2f}" cy="{ky:.2f}" rx="{2.6 * kf * math.cos(ANGLE) + .6:.2f}" ry="{2.6 * kf:.2f}" fill="url(#gold)"/>
+  <path d="{path(right)}" fill="url(#door)"/>
+  <path d="{path(right)}" fill="url(#shade-right)"/>
+  <path d="{path(panel(*Rt))}" fill="none" stroke="#1a5fb4" stroke-opacity=".6" stroke-width="1.8" stroke-linejoin="round"/>
+  <path d="{path(chip)}" fill="url(#gold)"/>
+  <path d="{contacts}" stroke="#c88800" stroke-width=".9" fill="none"/>
+  <path d="M50 112h28l14 6H36z" fill="url(#spill)"/>
+  <path d="M30 112V58a34 34 0 0 1 68 0v54" fill="none" stroke="#865e3c" stroke-opacity=".5" stroke-width="2"/>
+</svg>''')
