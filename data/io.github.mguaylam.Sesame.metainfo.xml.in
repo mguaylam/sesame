@@ -24,6 +24,21 @@
     </p>
   </description>
 
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/mguaylam/sesame/main/data/screenshots/main.png</image>
+      <caption>A card with FIDO2, OpenPGP and PIV</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/mguaylam/sesame/main/data/screenshots/passkeys.png</image>
+      <caption>The passkeys on a key, by site</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/mguaylam/sesame/main/data/screenshots/change-pin.png</image>
+      <caption>Changing the PIN, with the attempts left in sight</caption>
+    </screenshot>
+  </screenshots>
+
   <developer id="io.github.mguaylam">
     <name translate="no">Michaël Guay-Lambert</name>
   </developer>
