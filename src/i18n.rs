@@ -64,7 +64,6 @@ pub fn gettext(msgid: &str) -> String {
 }
 
 /// Translates `msgid` or its `plural` form, chosen for `n`.
-#[expect(dead_code, reason = "first used by the device pages")]
 pub fn ngettext(msgid: &str, plural: &str, n: u32) -> String {
     let id = c_string(msgid);
     let pl = c_string(plural);
