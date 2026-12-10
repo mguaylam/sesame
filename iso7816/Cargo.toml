@@ -16,6 +16,8 @@ default = ["pcsc"]
 # The PC/SC link. Without it the crate builds and tests with no system
 # library at all.
 pcsc = ["dep:pcsc"]
+# The in-memory applications of the tests, for the app's demo mode.
+demo = []
 
 [dependencies]
 log = "0.4"

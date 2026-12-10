@@ -17,6 +17,8 @@ hid = []
 # The PC/SC transport. Without it the crate builds and tests with no system
 # library at all.
 pcsc = ["dep:pcsc"]
+# The in-memory authenticator of the tests, for the app's demo mode.
+demo = []
 
 [dependencies]
 aes = "0.9"

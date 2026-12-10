@@ -1,5 +1,6 @@
 //! In-memory OpenPGP and PIV applications for tests, written from the
-//! specifications (and, for OpenPGP, matching SmartPGP's behaviour).
+//! specifications (and, for OpenPGP, matching SmartPGP's behaviour). The
+//! app's demo mode uses them too, both on one [`FakeCard`].
 
 use zeroize::Zeroizing;
 
@@ -21,7 +22,7 @@ fn reply(data: &[u8], sw: u16) -> Result<Response> {
     Ok(Response { data: Zeroizing::new(data.to_vec()), sw })
 }
 
-pub(crate) struct FakeOpenPgp {
+pub struct FakeOpenPgp {
     pub present: bool,
     pub user: Vec<u8>,
     pub admin: Vec<u8>,
@@ -34,8 +35,14 @@ pub(crate) struct FakeOpenPgp {
     pub verifications: usize,
 }
 
+impl Default for FakeOpenPgp {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl FakeOpenPgp {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             present: true,
             user: b"123456".to_vec(),
@@ -135,7 +142,7 @@ impl Card for FakeOpenPgp {
     }
 }
 
-pub(crate) struct FakePiv {
+pub struct FakePiv {
     pub pin: Vec<u8>,
     pub puk: Vec<u8>,
     pub pin_tries: u8,
@@ -144,8 +151,14 @@ pub(crate) struct FakePiv {
     pub commands: usize,
 }
 
+impl Default for FakePiv {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl FakePiv {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self { pin: b"123456".to_vec(), puk: b"12345678".to_vec(), pin_tries: 3, puk_tries: 3, commands: 0 }
     }
 
@@ -195,6 +208,41 @@ impl Card for FakePiv {
                 reply(&[], 0x9000)
             }
             _ => reply(&[], 0x6d00),
+        }
+    }
+}
+
+/// A card with both applications, which a SELECT switches between, as a
+/// Java Card does.
+#[derive(Default)]
+pub struct FakeCard {
+    pub openpgp: FakeOpenPgp,
+    pub piv: FakePiv,
+    selected: Option<Selected>,
+}
+
+#[derive(Clone, Copy)]
+enum Selected {
+    OpenPgp,
+    Piv,
+}
+
+impl Card for FakeCard {
+    fn transmit(&mut self, apdu: &[u8]) -> Result<Response> {
+        let (ins, p1, _, data) = parse(apdu);
+        if (ins, p1) == (0xa4, 0x04) {
+            self.selected = if data.starts_with(&[0xd2, 0x76, 0x00, 0x01, 0x24, 0x01]) {
+                Some(Selected::OpenPgp)
+            } else if data.starts_with(&[0xa0, 0x00, 0x00, 0x03, 0x08]) {
+                Some(Selected::Piv)
+            } else {
+                return reply(&[], 0x6a82);
+            };
+        }
+        match self.selected {
+            Some(Selected::OpenPgp) => self.openpgp.transmit(apdu),
+            Some(Selected::Piv) => self.piv.transmit(apdu),
+            None => reply(&[], 0x6d00),
         }
     }
 }

@@ -192,8 +192,10 @@ fn public_key_to_cose(key: &PublicKey) -> Value {
     ])
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+/// The authenticator's side of the PIN protocols, for the in-memory
+/// authenticator of the tests and the demo mode.
+#[cfg(any(test, feature = "demo"))]
+pub(crate) mod authenticator_side {
     use super::*;
 
     /// Plays the authenticator's side of key agreement, written from the
@@ -273,6 +275,12 @@ pub(crate) mod tests {
             }
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::authenticator_side::AuthenticatorSide;
 
     fn fixed_platform_secret() -> EphemeralSecret {
         EphemeralSecret::try_generate_from_rng(&mut getrandom::SysRng).unwrap()
