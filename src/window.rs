@@ -22,6 +22,9 @@ struct Device {
     reader: CString,
     atr: Vec<u8>,
     contactless: bool,
+    /// Whether another application held the card exclusively, as of the
+    /// last reader event.
+    exclusive: bool,
     row: adw::ActionRow,
     state: DeviceState,
 }
@@ -355,7 +358,23 @@ impl SesameWindow {
         }
 
         for (reader, card) in cards {
-            if imp.devices.borrow().iter().any(|d| d.reader == reader) {
+            let mut reopen = false;
+            let known = imp.devices.borrow_mut().iter_mut().find(|d| d.reader == reader).map(|device| {
+                // Read the card again once another application lets go of
+                // it, if that is what stopped us. Only on that transition:
+                // our own connection also produces reader events.
+                if device.exclusive && !card.exclusive && matches!(device.state, DeviceState::Failed { .. }) {
+                    device.state = DeviceState::Opening;
+                    device.row.set_subtitle(&gettext("Reading…"));
+                    reopen = true;
+                }
+                device.exclusive = card.exclusive;
+            });
+            if reopen {
+                self.send(Request::Open(reader));
+                continue;
+            }
+            if known.is_some() {
                 continue;
             }
             let row = adw::ActionRow::builder()
@@ -370,6 +389,7 @@ impl SesameWindow {
                 reader: reader.clone(),
                 atr: card.atr,
                 contactless: card.contactless,
+                exclusive: card.exclusive,
                 row,
                 state: DeviceState::Opening,
             });
