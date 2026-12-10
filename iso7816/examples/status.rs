@@ -20,13 +20,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         match card.transaction(openpgp::status) {
             Ok(status) => println!(
-                "  OpenPGP {}.{} serial {}: user PIN {} tries, reset code {}, admin PIN {}{}",
+                "  OpenPGP {}.{} serial {}: user PIN {} tries, reset code {}, admin PIN {}, PIN {}{}",
                 status.version.0,
                 status.version.1,
                 status.serial_number(),
                 status.user.tries,
                 status.reset_code.tries,
                 status.admin.tries,
+                if status.pin_for_each_signature { "for each signature" } else { "once per session" },
                 if status.kdf { ", KDF" } else { "" }
             ),
             Err(error) => println!("  OpenPGP: {error}"),

@@ -18,6 +18,7 @@ pub const AID: [u8; 6] = [0xd2, 0x76, 0x00, 0x01, 0x24, 0x01];
 const INS_VERIFY: u8 = 0x20;
 const INS_CHANGE_REFERENCE_DATA: u8 = 0x24;
 const INS_RESET_RETRY_COUNTER: u8 = 0x2c;
+const INS_PUT_DATA: u8 = 0xda;
 const PW1: u8 = 0x81;
 const PW1_OTHER: u8 = 0x82;
 const PW3: u8 = 0x83;
@@ -80,6 +81,9 @@ pub struct Status {
     pub reset_code: Counter,
     /// The admin PIN (PW3).
     pub admin: Counter,
+    /// Whether the user PIN must be entered for each signature, rather
+    /// than once until the card is reset (GnuPG's `forcesig`).
+    pub pin_for_each_signature: bool,
     /// Whether PINs go through a key derivation function before they are
     /// sent, which this crate does not support.
     pub kdf: bool,
@@ -154,6 +158,35 @@ pub fn reset_user_pin(card: &mut dyn Card, admin: &Secret, new: &Secret) -> Resu
     result
 }
 
+/// Makes the card ask for the user PIN before each signature, or only
+/// once, as `each_signature` says. This needs the admin PIN.
+///
+/// A wrong admin PIN uses up an attempt and fails with
+/// [`Error::WrongPin`]; this function never retries. This writes to the
+/// card.
+pub fn set_pin_for_each_signature(card: &mut dyn Card, admin: &Secret, each_signature: bool) -> Result<()> {
+    apdu::select(card, &AID)?;
+    let status = read_status(card)?;
+    if status.kdf {
+        return Err(Error::Unsupported("a key derivation function for PINs"));
+    }
+    if status.admin.tries == 0 {
+        return Err(Error::Blocked);
+    }
+    admin.check_length(1, usize::from(status.admin.max_length))?;
+
+    let result = (|| {
+        let response = apdu::send(card, INS_VERIFY, 0x00, PW3, admin.bytes(), None)?;
+        check_pin_response(card, response.sw, Pin::Admin)?;
+        // PW status byte 1: 00 = once per signature, 01 = several.
+        let value = if each_signature { 0x00 } else { 0x01 };
+        let [p1, p2] = TAG_PW_STATUS.to_be_bytes();
+        apdu::send(card, INS_PUT_DATA, p1, p2, &[value], None)?.ok().map(drop)
+    })();
+    forget_pins(card);
+    result
+}
+
 fn check_new(status: &Status, pin: Pin, new: &Secret) -> Result<()> {
     if status.kdf {
         return Err(Error::Unsupported("a key derivation function for PINs"));
@@ -192,7 +225,7 @@ fn read_status(card: &mut dyn Card) -> Result<Status> {
     }
     let pw = apdu::get_data(card, TAG_PW_STATUS)?.ok()?;
     let pw = strip_tag(&pw, 0xc4);
-    let &[_validity, max_pw1, max_rc, max_pw3, tries_pw1, tries_rc, tries_pw3, ..] = pw else {
+    let &[validity, max_pw1, max_rc, max_pw3, tries_pw1, tries_rc, tries_pw3, ..] = pw else {
         return Err(Error::Malformed("PW status bytes too short"));
     };
     let kdf = match apdu::get_data(card, TAG_KDF)? {
@@ -212,6 +245,7 @@ fn read_status(card: &mut dyn Card) -> Result<Status> {
         user: counter(tries_pw1, max_pw1),
         reset_code: counter(tries_rc, max_rc),
         admin: counter(tries_pw3, max_pw3),
+        pin_for_each_signature: validity == 0x00,
         kdf,
     })
 }
@@ -297,6 +331,21 @@ mod tests {
         let error = reset_user_pin(&mut card, &secret("00000000"), &secret("135790")).unwrap_err();
         assert_eq!(error, Error::WrongPin { retries: Some(2) });
         assert_eq!(card.user, b"246810");
+    }
+
+    #[test]
+    fn switches_the_signature_pin_policy_with_the_admin_pin() {
+        let mut card = FakeOpenPgp::new();
+        assert!(status(&mut card).unwrap().pin_for_each_signature);
+        set_pin_for_each_signature(&mut card, &secret("12345678"), false).unwrap();
+        assert!(!status(&mut card).unwrap().pin_for_each_signature);
+        assert!(!card.admin_validated, "the admin PIN is forgotten afterwards");
+        set_pin_for_each_signature(&mut card, &secret("12345678"), true).unwrap();
+        assert!(card.force_signature_pin);
+
+        let error = set_pin_for_each_signature(&mut card, &secret("00000000"), false).unwrap_err();
+        assert_eq!(error, Error::WrongPin { retries: Some(2) });
+        assert!(card.force_signature_pin);
     }
 
     #[test]

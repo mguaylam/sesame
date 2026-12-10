@@ -28,6 +28,7 @@ pub(crate) struct FakeOpenPgp {
     pub user_tries: u8,
     pub admin_tries: u8,
     pub kdf: bool,
+    pub force_signature_pin: bool,
     pub admin_validated: bool,
     /// Commands that checked a PIN.
     pub verifications: usize,
@@ -42,6 +43,7 @@ impl FakeOpenPgp {
             user_tries: 3,
             admin_tries: 3,
             kdf: false,
+            force_signature_pin: true,
             admin_validated: false,
             verifications: 0,
         }
@@ -71,7 +73,7 @@ impl Card for FakeOpenPgp {
                 &[0xd2, 0x76, 0x00, 0x01, 0x24, 0x01, 0x03, 0x04, 0xff, 0xfe, 0x12, 0x34, 0x56, 0x78, 0x00, 0x00],
                 0x9000,
             ),
-            (0xca, 0x00, 0xc4) => reply(&[0x00, 0x7f, 0x7f, 0x7f, self.user_tries, 0x00, self.admin_tries], 0x9000),
+            (0xca, 0x00, 0xc4) => reply(&[u8::from(!self.force_signature_pin), 0x7f, 0x7f, 0x7f, self.user_tries, 0x00, self.admin_tries], 0x9000),
             (0xca, 0x00, 0xf9) => reply(if self.kdf { &[0x81, 0x01, 0x03] } else { &[0x81, 0x01, 0x00] }, 0x9000),
             (0x20, 0xff, _) => {
                 if p2 == 0x83 {
@@ -107,6 +109,18 @@ impl Card for FakeOpenPgp {
                     self.admin_validated = true;
                 }
                 reply(&[], 0x9000)
+            }
+            (0xda, 0x00, 0xc4) => {
+                if !self.admin_validated {
+                    return reply(&[], 0x6982);
+                }
+                match data {
+                    [value @ (0x00 | 0x01)] => {
+                        self.force_signature_pin = *value == 0x00;
+                        reply(&[], 0x9000)
+                    }
+                    _ => reply(&[], 0x6a80),
+                }
             }
             (0x2c, 0x02, 0x81) => {
                 if !self.admin_validated {
