@@ -40,6 +40,8 @@ pub(crate) const SW_SECURITY_STATUS_NOT_SATISFIED: u16 = 0x6982;
 pub(crate) const SW_AUTHENTICATION_BLOCKED: u16 = 0x6983;
 pub(crate) const SW_FILE_NOT_FOUND: u16 = 0x6a82;
 pub(crate) const SW_REFERENCE_NOT_FOUND: u16 = 0x6a88;
+pub(crate) const SW_INS_NOT_SUPPORTED: u16 = 0x6d00;
+pub(crate) const SW_CLA_NOT_SUPPORTED: u16 = 0x6e00;
 
 /// The number of further attempts in a `63Cx` status word.
 pub(crate) fn retries_in(sw: u16) -> Option<u8> {
@@ -76,6 +78,9 @@ pub(crate) fn select(card: &mut dyn Card, aid: &[u8]) -> Result<()> {
     match response.sw {
         SW_OK => Ok(()),
         SW_FILE_NOT_FOUND => Err(Error::NotPresent),
+        // A Java Card hands a SELECT for an AID no applet has to the applet
+        // already selected, which may not know SELECT at all.
+        SW_INS_NOT_SUPPORTED | SW_CLA_NOT_SUPPORTED => Err(Error::NotPresent),
         sw => Err(Error::StatusWord(sw)),
     }
 }
@@ -95,6 +100,23 @@ mod tests {
         assert_eq!(*command(0x20, 0x00, 0x81, &[], None), [0x00, 0x20, 0x00, 0x81]);
         assert_eq!(*command(0xca, 0x00, 0xc4, &[], Some(0)), [0x00, 0xca, 0x00, 0xc4, 0x00]);
         assert_eq!(*command(0x20, 0x00, 0x81, b"123456", None), [0x00, 0x20, 0x00, 0x81, 6, b'1', b'2', b'3', b'4', b'5', b'6']);
+    }
+
+    struct Answers(u16);
+
+    impl Card for Answers {
+        fn transmit(&mut self, _apdu: &[u8]) -> Result<Response> {
+            Ok(Response { data: Zeroizing::new(Vec::new()), sw: self.0 })
+        }
+    }
+
+    #[test]
+    fn a_missing_application_is_not_present_whoever_answers() {
+        for sw in [0x6a82, 0x6d00, 0x6e00] {
+            assert_eq!(select(&mut Answers(sw), &[0xa0]).unwrap_err(), Error::NotPresent);
+        }
+        assert_eq!(select(&mut Answers(0x6985), &[0xa0]).unwrap_err(), Error::StatusWord(0x6985));
+        select(&mut Answers(0x9000), &[0xa0]).unwrap();
     }
 
     #[test]
