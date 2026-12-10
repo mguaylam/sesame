@@ -9,23 +9,34 @@ permissions:
   contents: read
 
 jobs:
+  # The manifest builds offline from vendored crates, which are not in the
+  # repository: fetch them first. Vendoring only downloads the locked crates.
+  vendor:
+    name: Vendor crates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo vendor --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vendor
+          path: vendor
+          include-hidden-files: true
+          retention-days: 1
+
   flatpak:
     name: Flatpak
+    needs: vendor
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       options: --privileged
     steps:
       - uses: actions/checkout@v7
-
-      # The manifest builds offline from vendored crates, which are not in
-      # the repository: fetch them first. Vendoring only downloads, so the
-      # container's own Cargo will do.
-      - name: Vendor crates
-        run: |
-          dnf install -y --setopt=install_weak_deps=False cargo
-          cargo vendor --locked
-
+      - uses: actions/download-artifact@v8
+        with:
+          name: vendor
+          path: vendor
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           manifest-path: build-aux/flatpak/io.github.mguaylam.Sesame.json
