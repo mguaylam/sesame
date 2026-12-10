@@ -22,6 +22,8 @@ mod error;
 mod info;
 pub mod pin;
 mod status;
+#[cfg(test)]
+mod testing;
 pub mod transport;
 
 pub use authenticator::Authenticator;
