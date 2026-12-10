@@ -23,9 +23,9 @@ publish.workspace = true
 [dependencies]
 adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
 async-channel = "2.5"
-ctap2 = { package = "sesame-ctap2", path = "ctap2" }
+ctap2 = { package = "sesame-ctap2", path = "ctap2", features = ["demo"] }
 gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
-iso7816 = { package = "sesame-iso7816", path = "iso7816" }
+iso7816 = { package = "sesame-iso7816", path = "iso7816", features = ["demo"] }
 log = "0.4"
 zeroize = "1.9"
 

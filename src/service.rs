@@ -23,12 +23,14 @@ use ctap2::{
     PinRetries, PinToken, RelyingParty, Status, Transport, TransportError,
 };
 
-use iso7816::{PcscCard, openpgp, piv};
+use iso7816::testing::FakeCard;
+use iso7816::{Card, PcscCard, openpgp, piv};
 
 use crate::card_pins::{CardApps, CardPinKind};
 use iso7816::Secret;
 
 use crate::confirm::{AlwaysUvChange, CardPinWrite, Confirmed, Deletion, PinChange, SignaturePinChange};
+use crate::demo;
 use crate::device::DeviceId;
 
 /// What the interface asks of the worker.
@@ -126,20 +128,29 @@ pub struct Service {
 }
 
 impl Service {
-    /// Starts both threads.
+    /// Starts the threads. In demo mode, only the worker starts, and the
+    /// demo keys are listed once.
     pub fn start() -> (Self, async_channel::Receiver<Event>) {
         let (events, receiver) = async_channel::unbounded();
         let (requests, incoming) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let canceller = Arc::new(Mutex::new(None));
+        let demo = demo::enabled();
 
         let worker = thread::Builder::new()
             .name("sesame-worker".into())
             .spawn({
                 let events = events.clone();
-                move || Worker::default().run(&incoming, &events)
+                move || Worker { demo, ..Worker::default() }.run(&incoming, &events)
             })
             .expect("the worker thread starts");
+        if demo {
+            log::info!("demo mode: no reader or USB key is opened");
+            let _ = events.send_blocking(Event::Readers(demo::readers()));
+            let _ = events.send_blocking(Event::HidDevices(demo::hid_devices()));
+            let service = Self { requests: Some(requests), worker: Some(worker), stop, canceller };
+            return (service, receiver);
+        }
         thread::Builder::new()
             .name("sesame-monitor".into())
             .spawn({
@@ -260,11 +271,28 @@ struct Session {
     token: Option<PinToken>,
 }
 
+/// A link to a card's OpenPGP and PIV applications.
+enum CardLink {
+    Pcsc(PcscCard),
+    Demo(FakeCard),
+}
+
+impl CardLink {
+    fn transaction<R>(&mut self, work: impl FnOnce(&mut dyn Card) -> iso7816::Result<R>) -> iso7816::Result<R> {
+        match self {
+            Self::Pcsc(card) => card.transaction(work),
+            Self::Demo(card) => work(card),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Worker {
+    /// Whether to open the demo keys rather than real ones.
+    demo: bool,
     sessions: HashMap<DeviceId, Session>,
     /// Cards with an OpenPGP or PIV application.
-    cards: HashMap<DeviceId, PcscCard>,
+    cards: HashMap<DeviceId, CardLink>,
 }
 
 impl Worker {
@@ -387,10 +415,14 @@ impl Worker {
 
         // Read OpenPGP and PIV first: selecting them deselects the FIDO
         // applet, which the FIDO transport then selects again.
-        if let DeviceId::Pcsc(reader) = device_id
+        if self.demo {
+            if let Some(card) = demo::card(device_id) {
+                self.cards.insert(device_id.clone(), CardLink::Demo(card));
+            }
+        } else if let DeviceId::Pcsc(reader) = device_id
             && let Ok(card) = PcscCard::connect(reader)
         {
-            self.cards.insert(device_id.clone(), card);
+            self.cards.insert(device_id.clone(), CardLink::Pcsc(card));
         }
         let apps = self.card_apps(device_id);
         if apps.is_empty() {
@@ -398,6 +430,7 @@ impl Worker {
         }
 
         let transport: Result<Box<dyn Transport + Send>, TransportError> = match device_id {
+            _ if self.demo => Ok(demo::authenticator(device_id)),
             DeviceId::Pcsc(reader) => PcscTransport::connect(reader).map(|t| Box::new(t) as _),
             DeviceId::Hid(path) => HidTransport::open(path).map(|t| Box::new(t) as _),
         };
