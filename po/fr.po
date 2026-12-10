@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: sesame\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-10 01:45-0500\n"
+"POT-Creation-Date: 2026-12-10 01:58-0500\n"
 "PO-Revision-Date: 2026-12-10 01:30-0500\n"
 "Last-Translator: Michaël Guay-Lambert\n"
 "Language-Team: French\n"
@@ -68,19 +68,19 @@ msgstr ""
 msgid "Main Menu"
 msgstr "Menu principal"
 
-#: data/ui/window.blp:53 data/ui/window.blp:59 src/window.rs:554
+#: data/ui/window.blp:53 data/ui/window.blp:59 src/window.rs:664
 msgid "Security Key"
 msgstr "Clé de sécurité"
 
-#: data/ui/window.blp:68 data/ui/window.blp:228
+#: data/ui/window.blp:68 data/ui/window.blp:326
 msgid "Writing to the card. Do not remove it."
 msgstr "Écriture sur la carte. Ne la retirez pas."
 
-#: data/ui/window.blp:79 src/window.rs:342
+#: data/ui/window.blp:79 src/window.rs:409
 msgid "No Security Key"
 msgstr "Aucune clé de sécurité"
 
-#: data/ui/window.blp:80 src/window.rs:344
+#: data/ui/window.blp:80 src/window.rs:411
 msgid ""
 "Plug in your security key, insert your card into the reader, or place it on "
 "the contactless area."
@@ -88,56 +88,93 @@ msgstr ""
 "Branchez votre clé de sécurité, insérez votre carte dans le lecteur ou posez-"
 "la sur la zone sans contact."
 
-#: data/ui/window.blp:108 data/ui/window.blp:112 src/pin_dialog.rs:73
+#: data/ui/window.blp:108 data/ui/window.blp:112 data/ui/window.blp:196
+#: src/pin_dialog.rs:73
 msgid "PIN"
 msgstr "PIN"
 
-#: data/ui/window.blp:127 data/ui/window.blp:131 data/ui/window.blp:219
+#: data/ui/window.blp:127 data/ui/window.blp:131 data/ui/window.blp:317
 msgid "Passkeys"
 msgstr "Passkeys"
 
 #: data/ui/window.blp:143
+msgid "OpenPGP"
+msgstr "OpenPGP"
+
+#: data/ui/window.blp:147
+msgid "User PIN"
+msgstr "PIN utilisateur"
+
+#: data/ui/window.blp:163 src/card_pins.rs:56
+msgid "Admin PIN"
+msgstr "PIN administrateur"
+
+#: data/ui/window.blp:179 src/card_pins.rs:55
+msgid "Unblock the User PIN"
+msgstr "Débloquer le PIN utilisateur"
+
+#: data/ui/window.blp:180
+msgid "With the admin PIN"
+msgstr "Avec le PIN administrateur"
+
+#: data/ui/window.blp:192
+msgid "PIV"
+msgstr "PIV"
+
+#: data/ui/window.blp:212 src/card_pins.rs:74
+msgid "PUK"
+msgstr "PUK"
+
+#: data/ui/window.blp:228
+msgid "Unblock the PIN"
+msgstr "Débloquer le PIN"
+
+#: data/ui/window.blp:229
+msgid "With the PUK"
+msgstr "Avec le PUK"
+
+#: data/ui/window.blp:241
 msgid "Information"
 msgstr "Informations"
 
-#: data/ui/window.blp:147
+#: data/ui/window.blp:245
 msgid "Protocols"
 msgstr "Protocoles"
 
-#: data/ui/window.blp:157
+#: data/ui/window.blp:255
 msgid "Room for Passkeys"
 msgstr "Place pour des passkeys"
 
-#: data/ui/window.blp:166
+#: data/ui/window.blp:264
 msgid "Algorithms"
 msgstr "Algorithmes"
 
-#: data/ui/window.blp:175
+#: data/ui/window.blp:273
 msgid "Extensions"
 msgstr "Extensions"
 
-#: data/ui/window.blp:185
+#: data/ui/window.blp:283
 msgid "AAGUID"
 msgstr "AAGUID"
 
-#: data/ui/window.blp:195
+#: data/ui/window.blp:293
 msgid "Firmware"
 msgstr "Micrologiciel"
 
-#: data/ui/window.blp:204
+#: data/ui/window.blp:302
 msgid "Connection"
 msgstr "Connexion"
 
-#: data/ui/window.blp:243
+#: data/ui/window.blp:341
 msgid "No Passkeys"
 msgstr "Aucune passkey"
 
-#: data/ui/window.blp:244
+#: data/ui/window.blp:342
 msgid "Passkeys that sites save on this key will appear here."
 msgstr ""
 "Les passkeys que les sites enregistrent sur cette clé apparaîtront ici."
 
-#: data/ui/window.blp:259
+#: data/ui/window.blp:357
 msgid "_About Sésame"
 msgstr "À _propos de Sésame"
 
@@ -150,54 +187,264 @@ msgstr "Gérez le PIN et les passkeys de vos clés de sécurité FIDO2"
 msgid "translator-credits"
 msgstr "Michaël Guay-Lambert"
 
-#: src/change_pin_dialog.rs:35
-msgid "Change PIN"
-msgstr "Changer le PIN"
+#: src/card_pins.rs:43
+msgid "OpenPGP User PIN"
+msgstr "PIN utilisateur OpenPGP"
 
-#: src/change_pin_dialog.rs:35
-msgid "_Change"
-msgstr "_Changer"
+#: src/card_pins.rs:44
+msgid "Current User PIN"
+msgstr "PIN utilisateur actuel"
 
-#: src/change_pin_dialog.rs:37
-msgid "Set PIN"
-msgstr "Définir le PIN"
+#: src/card_pins.rs:45 src/card_pins.rs:57
+msgid "New User PIN"
+msgstr "Nouveau PIN utilisateur"
 
-#: src/change_pin_dialog.rs:37
-msgid "_Set"
-msgstr "_Définir"
+#: src/card_pins.rs:46 src/card_pins.rs:58
+msgid "Repeat New User PIN"
+msgstr "Répétez le nouveau PIN utilisateur"
 
-#: src/change_pin_dialog.rs:39 src/confirm.rs:66 src/pin_dialog.rs:48
-msgid "_Cancel"
-msgstr "_Annuler"
+#: src/card_pins.rs:49
+msgid "OpenPGP Admin PIN"
+msgstr "PIN administrateur OpenPGP"
 
-#: src/change_pin_dialog.rs:60
+#: src/card_pins.rs:50
+msgid "Current Admin PIN"
+msgstr "PIN administrateur actuel"
+
+#: src/card_pins.rs:51
+msgid "New Admin PIN"
+msgstr "Nouveau PIN administrateur"
+
+#: src/card_pins.rs:52
+msgid "Repeat New Admin PIN"
+msgstr "Répétez le nouveau PIN administrateur"
+
+#: src/card_pins.rs:61
+msgid "PIV PIN"
+msgstr "PIN PIV"
+
+#: src/card_pins.rs:62 src/format.rs:111
 msgid "Current PIN"
 msgstr "PIN actuel"
 
-#: src/change_pin_dialog.rs:61
+#: src/card_pins.rs:63 src/card_pins.rs:75 src/format.rs:112
 msgid "New PIN"
 msgstr "Nouveau PIN"
 
-#: src/change_pin_dialog.rs:62
+#: src/card_pins.rs:64 src/card_pins.rs:76 src/format.rs:113
 msgid "Repeat New PIN"
 msgstr "Répétez le nouveau PIN"
 
-#: src/change_pin_dialog.rs:75 src/change_pin_dialog.rs:249
-#, rust-format
-msgid "The new PIN needs at least {} character."
-msgid_plural "The new PIN needs at least {} characters."
-msgstr[0] "Le nouveau PIN doit compter au moins {} caractère."
-msgstr[1] "Le nouveau PIN doit compter au moins {} caractères."
+#: src/card_pins.rs:67
+msgid "PIV PUK"
+msgstr "PUK PIV"
 
-#: src/change_pin_dialog.rs:163 src/pin_dialog.rs:156
+#: src/card_pins.rs:68
+msgid "Current PUK"
+msgstr "PUK actuel"
+
+#: src/card_pins.rs:69
+msgid "New PUK"
+msgstr "Nouveau PUK"
+
+#: src/card_pins.rs:70
+msgid "Repeat New PUK"
+msgstr "Répétez le nouveau PUK"
+
+#: src/card_pins.rs:73
+msgid "Unblock the PIV PIN"
+msgstr "Débloquer le PIN PIV"
+
+#: src/card_pins.rs:80 src/card_pins.rs:154 src/card_pins.rs:169
+msgid "_Unblock"
+msgstr "_Débloquer"
+
+#: src/card_pins.rs:81 src/format.rs:104
+msgid "_Change"
+msgstr "_Changer"
+
+#: src/card_pins.rs:85
+#, rust-format
+msgid "The new secret needs {} character."
+msgid_plural "The new secret needs {} characters."
+msgstr[0] "Le nouveau code doit compter {} caractère."
+msgstr[1] "Le nouveau code doit compter {} caractères."
+
+#: src/card_pins.rs:88 src/card_pins.rs:207
+#, rust-format
+msgid "The new secret needs at least {} character."
+msgid_plural "The new secret needs at least {} characters."
+msgstr[0] "Le nouveau code doit compter au moins {} caractère."
+msgstr[1] "Le nouveau code doit compter au moins {} caractères."
+
+#: src/card_pins.rs:93 src/card_pins.rs:203
+#, rust-format
+msgid "The new secret needs {min} to {max} characters."
+msgstr "Le nouveau code doit compter de {min} à {max} caractères."
+
+#: src/card_pins.rs:139
+msgid "Keep the card in the reader until it is done."
+msgstr "Laissez la carte dans le lecteur jusqu’à la fin."
+
+#: src/card_pins.rs:142
+msgid "Change the OpenPGP User PIN?"
+msgstr "Changer le PIN utilisateur OpenPGP ?"
+
+#: src/card_pins.rs:143
+msgid "GnuPG will ask for the new PIN to sign, decrypt and authenticate."
+msgstr ""
+"GnuPG demandera le nouveau PIN pour signer, déchiffrer et s’authentifier."
+
+#: src/card_pins.rs:144 src/card_pins.rs:149 src/card_pins.rs:159
+#: src/window.rs:1142
+msgid "_Change PIN"
+msgstr "_Changer le PIN"
+
+#: src/card_pins.rs:147
+msgid "Change the OpenPGP Admin PIN?"
+msgstr "Changer le PIN administrateur OpenPGP ?"
+
+#: src/card_pins.rs:148
+msgid ""
+"The new admin PIN manages the card and unblocks the user PIN. Keep it "
+"somewhere safe."
+msgstr ""
+"Le nouveau PIN administrateur sert à gérer la carte et à débloquer le PIN "
+"utilisateur. Conservez-le en lieu sûr."
+
+#: src/card_pins.rs:152
+msgid "Unblock the User PIN?"
+msgstr "Débloquer le PIN utilisateur ?"
+
+#: src/card_pins.rs:153
+msgid ""
+"The user PIN will be replaced by the new one, with all its attempts back."
+msgstr ""
+"Le PIN utilisateur sera remplacé par le nouveau, avec tous ses essais "
+"rétablis."
+
+#: src/card_pins.rs:157
+msgid "Change the PIV PIN?"
+msgstr "Changer le PIN PIV ?"
+
+#: src/card_pins.rs:158
+msgid "Applications that use the PIV keys will ask for the new PIN."
+msgstr ""
+"Les applications qui utilisent les clés PIV demanderont le nouveau PIN."
+
+#: src/card_pins.rs:162
+msgid "Change the PIV PUK?"
+msgstr "Changer le PUK PIV ?"
+
+#: src/card_pins.rs:163
+msgid "The new PUK unblocks the PIV PIN. Keep it somewhere safe."
+msgstr "Le nouveau PUK sert à débloquer le PIN PIV. Conservez-le en lieu sûr."
+
+#: src/card_pins.rs:164
+msgid "_Change PUK"
+msgstr "_Changer le PUK"
+
+#: src/card_pins.rs:167
+msgid "Unblock the PIV PIN?"
+msgstr "Débloquer le PIN PIV ?"
+
+#: src/card_pins.rs:168
+msgid "The PIN will be replaced by the new one, with all its attempts back."
+msgstr "Le PIN sera remplacé par le nouveau, avec tous ses essais rétablis."
+
+#: src/card_pins.rs:177
+msgid "User PIN changed"
+msgstr "PIN utilisateur changé"
+
+#: src/card_pins.rs:178
+msgid "Admin PIN changed"
+msgstr "PIN administrateur changé"
+
+#: src/card_pins.rs:179
+msgid "User PIN unblocked"
+msgstr "PIN utilisateur débloqué"
+
+#: src/card_pins.rs:180
+msgid "PIV PIN changed"
+msgstr "PIN PIV changé"
+
+#: src/card_pins.rs:181
+msgid "PIV PUK changed"
+msgstr "PUK PIV changé"
+
+#: src/card_pins.rs:182
+msgid "PIV PIN unblocked"
+msgstr "PIN PIV débloqué"
+
+#: src/card_pins.rs:202 src/change_pin_dialog.rs:257 src/window.rs:1112
+msgid "Fill in every field."
+msgstr "Remplissez tous les champs."
+
+#: src/card_pins.rs:212
+#, rust-format
+msgid "This secret has at most {} character."
+msgid_plural "This secret has at most {} characters."
+msgstr[0] "Ce code compte au plus {} caractère."
+msgstr[1] "Ce code compte au plus {} caractères."
+
+#: src/card_pins.rs:214 src/format.rs:132 src/pin_dialog.rs:221
+msgid "This PIN contains a character that is not allowed."
+msgstr "Ce PIN contient un caractère non autorisé."
+
+#: src/card_pins.rs:222 src/format.rs:165
+msgid "Wrong PIN."
+msgstr "PIN incorrect."
+
+#: src/card_pins.rs:223 src/change_pin_dialog.rs:197
+msgid "Blocked: no attempt left."
+msgstr "Bloqué : plus aucun essai."
+
+#: src/card_pins.rs:224 src/format.rs:172
+msgid "The security key was removed."
+msgstr "La clé de sécurité a été retirée."
+
+#: src/card_pins.rs:225 src/format.rs:174
+msgid "Another application is using the security key. Try again in a moment."
+msgstr ""
+"Une autre application utilise la clé de sécurité. Réessayez dans un instant."
+
+#: src/card_pins.rs:226 src/format.rs:177
+msgid "The smart card service is not available."
+msgstr "Le service de cartes à puce n’est pas disponible."
+
+#: src/card_pins.rs:228 src/window.rs:753
+msgid ""
+"This card turns PINs into keys before checking them, which Sésame does not "
+"support yet."
+msgstr ""
+"Cette carte transforme les PIN en clés avant de les vérifier, ce que Sésame "
+"ne prend pas encore en charge."
+
+#: src/card_pins.rs:231 src/format.rs:182
+#, rust-format
+msgid "The security key could not complete the request ({})."
+msgstr "La clé de sécurité n’a pas pu traiter la demande ({})."
+
+#: src/change_pin_dialog.rs:74 src/confirm.rs:77 src/pin_dialog.rs:48
+msgid "_Cancel"
+msgstr "_Annuler"
+
+#: src/change_pin_dialog.rs:194 src/pin_dialog.rs:156
 msgid "Reading the attempts left…"
 msgstr "Lecture des essais restants…"
 
-#: src/change_pin_dialog.rs:164 src/format.rs:109 src/pin_dialog.rs:157
-msgid "The PIN is blocked."
-msgstr "Le PIN est bloqué."
+#: src/change_pin_dialog.rs:195 src/format.rs:149 src/pin_dialog.rs:164
+#, rust-format
+msgid "{} attempt left"
+msgid_plural "{} attempts left"
+msgstr[0] "{} essai restant"
+msgstr[1] "{} essais restants"
 
-#: src/change_pin_dialog.rs:166 src/format.rs:111 src/pin_dialog.rs:159
+#: src/change_pin_dialog.rs:196
+msgid "The card does not report how many attempts are left."
+msgstr "La carte n’indique pas combien d’essais il reste."
+
+#: src/change_pin_dialog.rs:199 src/format.rs:168 src/pin_dialog.rs:159
 msgid ""
 "Too many wrong PINs in a row. Remove the card and insert it again to "
 "continue."
@@ -205,117 +452,111 @@ msgstr ""
 "Trop de PIN incorrects d’affilée. Retirez la carte puis réinsérez-la pour "
 "continuer."
 
-#: src/change_pin_dialog.rs:169 src/pin_dialog.rs:164
-#, rust-format
-msgid "{} attempt left"
-msgid_plural "{} attempts left"
-msgstr[0] "{} essai restant"
-msgstr[1] "{} essais restants"
-
-#: src/change_pin_dialog.rs:224
-msgid "The new PINs do not match."
-msgstr "Les deux saisies du nouveau PIN ne correspondent pas."
-
-#: src/change_pin_dialog.rs:234
-msgid "Enter the current PIN."
-msgstr "Saisissez le PIN actuel."
-
-#: src/change_pin_dialog.rs:235
-msgid "The current PIN is not valid."
-msgstr "Le PIN actuel n’est pas valide."
-
-#: src/change_pin_dialog.rs:247
+#: src/change_pin_dialog.rs:260 src/format.rs:125
 msgid "Enter a new PIN."
 msgstr "Saisissez un nouveau PIN."
 
-#: src/change_pin_dialog.rs:253 src/pin_dialog.rs:220
-msgid "This PIN is too long."
-msgstr "Ce PIN est trop long."
+#: src/change_pin_dialog.rs:263
+msgid "The new PINs do not match."
+msgstr "Les deux saisies du nouveau PIN ne correspondent pas."
 
-#: src/change_pin_dialog.rs:254 src/pin_dialog.rs:221
-msgid "This PIN contains a character that is not allowed."
-msgstr "Ce PIN contient un caractère non autorisé."
-
-#: src/format.rs:20
+#. / The name shown for a card, from the kind of reader it is in.
+#: src/format.rs:21
 msgid "Contactless Card"
 msgstr "Carte sans contact"
 
-#: src/format.rs:20
+#: src/format.rs:21
 msgid "Smart Card"
 msgstr "Carte à puce"
 
-#: src/format.rs:28
+#: src/format.rs:29
 #, rust-format
 msgid "USB ({})"
 msgstr "USB ({})"
 
-#: src/format.rs:78
+#. / The AAGUID, or a note that the key does not give one.
+#: src/format.rs:79
 msgid "Not provided"
 msgstr "Non communiqué"
 
-#: src/format.rs:84
+#. / Room left for passkeys. Authenticators estimate it, and some cap the
+#. / number they report, so it is a lower bound.
+#: src/format.rs:85
 #, rust-format
 msgid "At least {} more"
 msgid_plural "At least {} more"
 msgstr[0] "Au moins {} de plus"
 msgstr[1] "Au moins {} de plus"
 
-#: src/format.rs:90
+#: src/format.rs:91
 msgid "Not set"
 msgstr "Non défini"
 
-#: src/format.rs:93
+#: src/format.rs:94 src/format.rs:150
 msgid "Blocked"
 msgstr "Bloqué"
 
-#: src/format.rs:94
+#: src/format.rs:95 src/format.rs:151
 msgid "Suspended: remove and insert the card again"
 msgstr "Suspendu : retirez la carte puis réinsérez-la"
 
-#: src/format.rs:95
+#: src/format.rs:96
 #, rust-format
 msgid "Set, {} attempt left"
 msgid_plural "Set, {} attempts left"
 msgstr[0] "Défini, {} essai restant"
 msgstr[1] "Défini, {} essais restants"
 
-#: src/format.rs:96
+#: src/format.rs:97
 msgid "Set"
 msgstr "Défini"
 
-#: src/format.rs:108
-msgid "Wrong PIN."
-msgstr "PIN incorrect."
+#: src/format.rs:104
+msgid "Change PIN"
+msgstr "Changer le PIN"
 
-#: src/format.rs:113
+#: src/format.rs:106
+msgid "Set PIN"
+msgstr "Définir le PIN"
+
+#: src/format.rs:106
+msgid "_Set"
+msgstr "_Définir"
+
+#: src/format.rs:115 src/format.rs:127
+#, rust-format
+msgid "The new PIN needs at least {} character."
+msgid_plural "The new PIN needs at least {} characters."
+msgstr[0] "Le nouveau PIN doit compter au moins {} caractère."
+msgstr[1] "Le nouveau PIN doit compter au moins {} caractères."
+
+#: src/format.rs:131 src/pin_dialog.rs:220
+msgid "This PIN is too long."
+msgstr "Ce PIN est trop long."
+
+#: src/format.rs:152 src/window.rs:440 src/window.rs:502 src/window.rs:599
+msgid "Reading…"
+msgstr "Lecture…"
+
+#: src/format.rs:153
+msgid "Attempts left not reported by the card"
+msgstr "Essais restants non indiqués par la carte"
+
+#: src/format.rs:166 src/pin_dialog.rs:157
+msgid "The PIN is blocked."
+msgstr "Le PIN est bloqué."
+
+#: src/format.rs:170
 msgid "No PIN is set on this key."
 msgstr "Aucun PIN n’est défini sur cette clé."
 
-#: src/format.rs:114
+#: src/format.rs:171
 msgid "The key ended the session. Enter the PIN again."
 msgstr "La clé a mis fin à la session. Saisissez de nouveau le PIN."
 
-#: src/format.rs:115
-msgid "The security key was removed."
-msgstr "La clé de sécurité a été retirée."
-
-#: src/format.rs:117
-msgid "Another application is using the security key. Try again in a moment."
-msgstr ""
-"Une autre application utilise la clé de sécurité. Réessayez dans un instant."
-
-#: src/format.rs:120
-msgid "The smart card service is not available."
-msgstr "Le service de cartes à puce n’est pas disponible."
-
-#: src/format.rs:122
+#: src/format.rs:179
 msgid "This card is not a FIDO security key."
 msgstr "Cette carte n’est pas une clé de sécurité FIDO."
-
-#: src/format.rs:125
-#, rust-format
-msgid "The security key could not complete the request ({})."
-msgstr "La clé de sécurité n’a pas pu traiter la demande ({})."
 
 #: src/pin_dialog.rs:38
 msgid "Unlock Passkeys"
@@ -337,7 +578,7 @@ msgstr "PIN requis"
 msgid "The security key asks for its PIN again before it deletes this passkey."
 msgstr "La clé de sécurité redemande son PIN avant de supprimer cette passkey."
 
-#: src/pin_dialog.rs:45 src/window.rs:762
+#: src/pin_dialog.rs:45 src/window.rs:933
 msgid "_Delete"
 msgstr "_Supprimer"
 
@@ -352,35 +593,31 @@ msgid_plural "The PIN has at least {} characters."
 msgstr[0] "Le PIN compte au moins {} caractère."
 msgstr[1] "Le PIN compte au moins {} caractères."
 
-#: src/window.rs:274
+#: src/window.rs:341
 msgid "PIN changed"
 msgstr "PIN changé"
 
-#: src/window.rs:274
+#: src/window.rs:341
 msgid "PIN set"
 msgstr "PIN défini"
 
-#: src/window.rs:282
+#: src/window.rs:349
 msgid "Passkey deleted"
 msgstr "Passkey supprimée"
 
-#: src/window.rs:373 src/window.rs:435 src/window.rs:529
-msgid "Reading…"
-msgstr "Lecture…"
-
-#: src/window.rs:416
+#: src/window.rs:483
 msgid "USB Security Key"
 msgstr "Clé de sécurité USB"
 
-#: src/window.rs:477
+#: src/window.rs:547
 msgid "The security key was removed. Its passkeys are no longer shown."
 msgstr "La clé de sécurité a été retirée. Ses passkeys ne sont plus affichées."
 
-#: src/window.rs:498
+#: src/window.rs:568
 msgid "Smart Card Service Unavailable"
 msgstr "Service de cartes à puce indisponible"
 
-#: src/window.rs:500
+#: src/window.rs:570
 msgid ""
 "Sésame cannot reach pcscd. Check that the pcscd service is installed and "
 "running."
@@ -388,51 +625,57 @@ msgstr ""
 "Sésame ne parvient pas à joindre pcscd. Vérifiez que le service pcscd est "
 "installé et démarré."
 
-#: src/window.rs:562
+#: src/window.rs:672
 msgid "Cannot Read This Card"
 msgstr "Impossible de lire cette carte"
 
-#: src/window.rs:587
+#: src/window.rs:718
 msgid "A PIN is needed to see them"
 msgstr "Un PIN est nécessaire pour les afficher"
 
-#: src/window.rs:589
+#: src/window.rs:720
 msgid "Unlock with the PIN to see them"
 msgstr "Déverrouillez avec le PIN pour les afficher"
 
-#: src/window.rs:591
+#: src/window.rs:722
 msgid "Unavailable until the PIN can be used again"
 msgstr "Indisponible tant que le PIN ne peut pas être utilisé"
 
-#: src/window.rs:657
+#. Group descriptions are parsed as markup.
+#: src/window.rs:747
+#, rust-format
+msgid "Version {version} · serial {serial}"
+msgstr "Version {version} · nº de série {serial}"
+
+#: src/window.rs:828
 msgid "Unknown Site"
 msgstr "Site inconnu"
 
-#: src/window.rs:672
+#: src/window.rs:843
 msgid "Unnamed Account"
 msgstr "Compte sans nom"
 
-#: src/window.rs:683
+#: src/window.rs:854
 msgid "Delete Passkey"
 msgstr "Supprimer la passkey"
 
-#: src/window.rs:688
+#: src/window.rs:859
 #, rust-format
 msgid "Delete the passkey of {account} for {site}"
 msgstr "Supprimer la passkey de {account} pour {site}"
 
-#: src/window.rs:725
+#: src/window.rs:896
 #, rust-format
 msgid "{} passkey"
 msgid_plural "{} passkeys"
 msgstr[0] "{} passkey"
 msgstr[1] "{} passkeys"
 
-#: src/window.rs:755
+#: src/window.rs:926
 msgid "Delete Passkey?"
 msgstr "Supprimer la passkey ?"
 
-#: src/window.rs:757
+#: src/window.rs:928
 #, rust-format
 msgid ""
 "The passkey of “{account}” for {site} will be erased from the security key. "
@@ -441,11 +684,15 @@ msgstr ""
 "La passkey de « {account} » pour {site} sera effacée de la clé de sécurité. "
 "Vous ne pourrez plus vous connecter à {site} avec elle."
 
-#: src/window.rs:872
+#: src/window.rs:1100
+msgid "The current PIN is not valid."
+msgstr "Le PIN actuel n’est pas valide."
+
+#: src/window.rs:1137
 msgid "Change the PIN?"
 msgstr "Changer le PIN ?"
 
-#: src/window.rs:874
+#: src/window.rs:1139
 msgid ""
 "From now on, the security key will only accept the new PIN. Keep the card in "
 "the reader until it is done."
@@ -453,15 +700,11 @@ msgstr ""
 "Désormais, la clé de sécurité n’acceptera que le nouveau PIN. Laissez la "
 "carte dans le lecteur jusqu’à la fin."
 
-#: src/window.rs:877
-msgid "_Change PIN"
-msgstr "_Changer le PIN"
-
-#: src/window.rs:882
+#: src/window.rs:1147
 msgid "Set the PIN?"
 msgstr "Définir le PIN ?"
 
-#: src/window.rs:884
+#: src/window.rs:1149
 msgid ""
 "Sites will ask for this PIN when you use the security key. Keep the card in "
 "the reader until it is done."
@@ -469,6 +712,6 @@ msgstr ""
 "Les sites demanderont ce PIN quand vous utiliserez la clé de sécurité. "
 "Laissez la carte dans le lecteur jusqu’à la fin."
 
-#: src/window.rs:887
+#: src/window.rs:1152
 msgid "_Set PIN"
 msgstr "_Définir le PIN"
