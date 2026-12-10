@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
@@ -41,6 +42,9 @@ struct Device {
     /// may be a bridge to one of them, and reading it first would hold
     /// the card up.
     deferred: bool,
+    /// When an emulated key was last read. It shows only after a grace
+    /// period, in case the card it bridges is about to be listed or read.
+    ready_at: Option<Instant>,
     row: adw::ActionRow,
     state: DeviceState,
 }
@@ -564,6 +568,7 @@ impl SesameWindow {
                     emulated: false,
                     bridged: false,
                     deferred: false,
+                    ready_at: None,
                     row: adw::ActionRow::new(),
                     state: DeviceState::Opening,
                 });
@@ -604,6 +609,7 @@ impl SesameWindow {
                 emulated: key.emulated,
                 bridged: false,
                 deferred: key.emulated,
+                ready_at: None,
                 row: adw::ActionRow::new(),
                 state: DeviceState::Opening,
             });
@@ -752,6 +758,9 @@ impl SesameWindow {
         let imp = self.imp();
         if let Some(device) = imp.devices.borrow_mut().iter_mut().find(|d| d.device_id == *device_id) {
             device.state = state;
+            if device.emulated {
+                device.ready_at = matches!(device.state, DeviceState::Ready { .. }).then(Instant::now);
+            }
             device.row.set_subtitle(&match &device.state {
                 DeviceState::Opening => gettext("Reading…"),
                 DeviceState::Ready { info: Some(info), .. } => format::versions(info),
@@ -774,13 +783,19 @@ impl SesameWindow {
     }
 
     /// Hides a USB key that a bridge makes of a card, so that the card
-    /// shows once, as itself. An emulated key shows only once it is read
-    /// and was never found to match a listed card; once it was, it stays
-    /// hidden, since without the card it has nothing behind it. Real USB
-    /// keys are never hidden.
+    /// shows once, as itself. An emulated key shows only once it is read,
+    /// no card is being read, a grace period has passed, and it was never
+    /// found to match a listed card; once it was, it stays hidden, since
+    /// without the card it has nothing behind it. Real USB keys are never
+    /// hidden.
     fn hide_duplicates(&self) {
+        const GRACE: Duration = Duration::from_secs(2);
         let imp = self.imp();
         let mut devices = imp.devices.borrow_mut();
+        let card_opening = devices
+            .iter()
+            .any(|d| matches!(d.device_id, DeviceId::Pcsc(_)) && matches!(d.state, DeviceState::Opening));
+        let mut recheck: Option<Duration> = None;
         let cards: Vec<AuthenticatorInfo> = devices
             .iter()
             .filter(|d| matches!(d.device_id, DeviceId::Pcsc(_)))
@@ -797,13 +812,31 @@ impl SesameWindow {
                 device.bridged = true;
             }
             let readable = matches!(device.state, DeviceState::Ready { info: Some(_), .. });
-            let hidden = device.bridged || !readable;
+            let waiting = device.ready_at.map(|at| GRACE.saturating_sub(at.elapsed())).filter(|left| !left.is_zero());
+            if let Some(left) = waiting {
+                recheck = Some(recheck.map_or(left, |r| r.min(left)));
+            }
+            let hidden = device.bridged || !readable || card_opening || waiting.is_some();
             device.row.set_visible(!hidden);
             if hidden && imp.selected.borrow().as_ref() == Some(&device.device_id) {
                 hid_selected = true;
             }
         }
         drop(devices);
+        if let Some(left) = recheck {
+            glib::timeout_add_local_once(
+                left,
+                glib::clone!(
+                    #[weak(rename_to = window)]
+                    self,
+                    move || {
+                        window.hide_duplicates();
+                        window.select_first();
+                        window.show_selected();
+                    }
+                ),
+            );
+        }
         if hid_selected {
             imp.device_list.unselect_all();
             imp.selected.replace(None);
