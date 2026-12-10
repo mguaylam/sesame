@@ -21,6 +21,7 @@ mod card_pins;
 mod change_pin_dialog;
 mod config;
 mod confirm;
+mod demo;
 mod device;
 mod format;
 mod i18n;

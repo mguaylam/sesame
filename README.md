@@ -19,6 +19,8 @@ Java Cards running [FIDO2Applet](https://github.com/BryanJacobs/FIDO2Applet)
 in an ordinary smart card reader. On cards, it also manages the PINs of the
 OpenPGP application, as used by GnuPG, and of the PIV application.
 
+![Sésame showing a smart card with FIDO2, OpenPGP and PIV](data/screenshots/main.png)
+
 ## Features
 
 - See the versions, algorithms, extensions and room left of a FIDO2 key

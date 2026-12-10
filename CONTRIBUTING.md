@@ -58,6 +58,28 @@ a PIN or writing:
 - `cargo run -p sesame-iso7816 --example status` prints the OpenPGP and PIV
   counters of each card.
 
+### Demo mode
+
+With `SESAME_DEMO=1`, Sésame opens no reader and no USB key. It shows a
+made-up card with FIDO2, OpenPGP and PIV, and a made-up USB key, all held in
+memory by the fakes of the tests, so every page and dialog can be tried:
+
+```sh
+flatpak run --env=SESAME_DEMO=1 io.github.mguaylam.Sesame
+```
+
+The demo PINs are `123456` (FIDO2, OpenPGP user PIN, PIV PIN) and
+`12345678` (OpenPGP admin PIN, PIV PUK). Changes last until the key is
+read again.
+
+### Screenshots
+
+`build-aux/take-screenshots.py` takes the screenshots in
+`data/screenshots` from the demo mode, after a `flatpak-builder` build in
+`_flatpak`. It runs GNOME Shell headless on a private D-Bus session, so the
+desktop and its settings are left alone. It needs `gnome-shell`,
+`dbus-run-session` and PyGObject.
+
 ### Tests without a card
 
 The CTAP2 tests run against an in-memory authenticator written from the

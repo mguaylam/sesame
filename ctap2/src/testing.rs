@@ -2,7 +2,8 @@
 //!
 //! It keeps a PIN, a retry counter, a PIN token and a few passkeys, checks
 //! every MAC, and records the commands it receives so that tests can prove
-//! what was (and was not) sent.
+//! what was (and was not) sent. The app's demo mode uses it too, with
+//! [`FakeAuthenticator::demo`].
 
 use std::collections::VecDeque;
 
@@ -12,17 +13,17 @@ use sha2::{Digest, Sha256};
 use crate::cbor::{self, Fields, ValueExt};
 use crate::error::Error;
 use crate::pin::PinProtocol;
-use crate::pin::protocol::tests::AuthenticatorSide;
+use crate::pin::protocol::authenticator_side::AuthenticatorSide;
 use crate::transport::{Channel, Command, Transport, TransportError};
 
-pub(crate) struct FakeCredential {
+pub struct FakeCredential {
     pub user_id: Vec<u8>,
     pub name: &'static str,
     pub display_name: &'static str,
     pub credential_id: Vec<u8>,
 }
 
-pub(crate) struct FakeAuthenticator {
+pub struct FakeAuthenticator {
     pub pin: Option<String>,
     pub retries: u64,
     pub protocols: Vec<u64>,
@@ -31,6 +32,9 @@ pub(crate) struct FakeAuthenticator {
     /// configurable).
     pub always_uv: Option<bool>,
     pub parties: Vec<(&'static str, Vec<FakeCredential>)>,
+    pub aaguid: [u8; 16],
+    /// More getInfo fields, by key.
+    details: Vec<(i64, Value)>,
     /// Every request received, as (command, subcommand).
     pub log: Vec<(Command, i64)>,
     consecutive_failures: u8,
@@ -56,7 +60,7 @@ fn text(s: &str) -> Value {
 }
 
 impl FakeAuthenticator {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             pin: Some("1234".to_owned()),
             retries: 8,
@@ -91,6 +95,8 @@ impl FakeAuthenticator {
                     }],
                 ),
             ],
+            aaguid: [0xaa; 16],
+            details: Vec::new(),
             log: Vec::new(),
             consecutive_failures: 0,
             key: AuthenticatorSide::new(0x24),
@@ -99,8 +105,44 @@ impl FakeAuthenticator {
         }
     }
 
+    /// A key that looks like FIDO2Applet on a Java Card, with made-up
+    /// passkeys, for the demo mode. Its PIN is 123456.
+    pub fn demo() -> Self {
+        let credential = |id: u8, name, display_name| FakeCredential {
+            user_id: vec![id],
+            name,
+            display_name,
+            credential_id: vec![id; 64],
+        };
+        Self {
+            pin: Some("123456".to_owned()),
+            parties: vec![
+                ("github.com", vec![credential(1, "camille", "Camille Tremblay")]),
+                ("gitlab.gnome.org", vec![credential(2, "ctremblay", "Camille Tremblay")]),
+                ("id.fedoraproject.org", vec![credential(3, "ctremblay", "Camille Tremblay")]),
+                (
+                    "webauthn.io",
+                    vec![credential(4, "camille", "Camille"), credential(5, "camille-test", "Camille (test)")],
+                ),
+            ],
+            aaguid: [0x5e, 0x5a, 0x3e, 0x00, 0xd3, 0x40, 0x4b, 0x1e, 0x9c, 0x2b, 0x51, 0x7a, 0x8f, 0x06, 0xc4, 0x21],
+            details: vec![
+                (0x02, Value::Array(vec![text("credProtect"), text("hmac-secret")])),
+                (0x05, cbor::int(1200)),
+                (
+                    0x0a,
+                    Value::Array(vec![Value::Map(vec![(text("alg"), cbor::int(-7)), (text("type"), text("public-key"))])]),
+                ),
+                (0x0d, cbor::int(4)),
+                (0x0e, cbor::int(2)),
+                (0x14, cbor::int(50)),
+            ],
+            ..Self::new()
+        }
+    }
+
     /// Forgets the PIN token, as a card reset or SELECT would.
-    pub(crate) fn forget_token(&mut self) {
+    pub fn forget_token(&mut self) {
         self.token = None;
     }
 
@@ -115,12 +157,15 @@ impl FakeAuthenticator {
             options.push((text("authnrCfg"), Value::Bool(true)));
             options.push((text("alwaysUv"), Value::Bool(always_uv)));
         }
-        cbor::map(vec![
+        let mut fields = vec![
             (0x01, Value::Array(vec![text("FIDO_2_0"), text("FIDO_2_1")])),
-            (0x03, cbor::bytes(&[0xaa; 16])),
+            (0x03, cbor::bytes(&self.aaguid)),
             (0x04, Value::Map(options)),
             (0x06, Value::Array(self.protocols.iter().map(|&p| cbor::int(p as i64)).collect())),
-        ])
+        ];
+        fields.extend(self.details.iter().cloned());
+        fields.sort_by_key(|(key, _)| *key);
+        cbor::map(fields)
     }
 
     fn client_pin(&mut self, request: Fields<'_>) -> Result<Value, u8> {
@@ -374,6 +419,12 @@ impl FakeAuthenticator {
             }
             _ => Err(0x3e),
         }
+    }
+}
+
+impl Default for FakeAuthenticator {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

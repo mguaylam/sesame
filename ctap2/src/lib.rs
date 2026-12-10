@@ -26,8 +26,9 @@ mod info;
 pub mod pcsc;
 pub mod pin;
 mod status;
-#[cfg(test)]
-mod testing;
+#[cfg(any(test, feature = "demo"))]
+#[doc(hidden)]
+pub mod testing;
 pub mod transport;
 
 pub use authenticator::Authenticator;

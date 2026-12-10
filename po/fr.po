@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: sesame\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-10 11:59-0500\n"
+"POT-Creation-Date: 2026-12-10 12:47-0500\n"
 "PO-Revision-Date: 2026-12-10 01:30-0500\n"
 "Last-Translator: Michaël Guay-Lambert\n"
 "Language-Team: French\n"
@@ -74,6 +74,18 @@ msgid ""
 msgstr ""
 "Chaque modification d’une clé demande d’abord une confirmation, et le PIN "
 "n’est jamais conservé."
+
+#: data/io.github.mguaylam.Sesame.metainfo.xml.in:30
+msgid "A card with FIDO2, OpenPGP and PIV"
+msgstr "Une carte avec FIDO2, OpenPGP et PIV"
+
+#: data/io.github.mguaylam.Sesame.metainfo.xml.in:34
+msgid "The passkeys on a key, by site"
+msgstr "Les passkeys d’une clé, par site"
+
+#: data/io.github.mguaylam.Sesame.metainfo.xml.in:38
+msgid "Changing the PIN, with the attempts left in sight"
+msgstr "Le changement de PIN, avec les essais restants en vue"
 
 #: data/ui/window.blp:33
 msgid "Main Menu"

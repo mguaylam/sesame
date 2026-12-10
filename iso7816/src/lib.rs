@@ -19,8 +19,9 @@ pub mod openpgp;
 mod pcsc_card;
 pub mod piv;
 mod secret;
-#[cfg(test)]
-mod testing;
+#[cfg(any(test, feature = "demo"))]
+#[doc(hidden)]
+pub mod testing;
 
 pub use apdu::{Card, Response};
 pub use error::{Error, Result};
