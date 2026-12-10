@@ -50,13 +50,21 @@ def panel(hinge, side):
 def quad(hinge, side, x0, x1, y0, y1):
     return [project(hinge, side, x, y) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
 
+def circle(cx, cy, r, start=0, end=360, steps=24):
+    return [(cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a)))
+            for a in (start + (end - start) * i / steps for i in range(steps + 1))]
+
 L, Rt = (30, 1), (98, -1)
 left, right = leaf(*L), leaf(*Rt)
 free_l, free_r = left[-1], right[-1]
 
 # The chip on the right leaf, near its free edge, and its contacts.
 cx0, cx1, cy0, cy1 = 72, 88, 69, 82
-chip = quad(*Rt, cx0, cx1, cy0, cy1)
+def rounded(x0, x1, y0, y1, r):
+    corners = ((x1 - r, y0 + r, 270), (x1 - r, y1 - r, 0), (x0 + r, y1 - r, 90), (x0 + r, y0 + r, 180))
+    return [p for cx, cy, a in corners for p in circle(cx, cy, r, a, a + 90, 6)]
+
+chip = [project(*Rt, x, y) for x, y in rounded(cx0, cx1, cy0, cy1, 2.8)]
 mx, my = (cx0 + cx1) / 2, (cy0 + cy1) / 2
 lines = [((cx0, my), (cx1, my)), ((mx, cy0), (mx, cy1)),
          ((cx0, cy0 + 3.5), (cx0 + 4.5, cy0 + 3.5)), ((cx1 - 4.5, cy0 + 3.5), (cx1, cy0 + 3.5)),
@@ -66,10 +74,6 @@ contacts = ' '.join(path([project(*Rt, *a), project(*Rt, *b)], close=False) for 
 # The lock on the left leaf: a plate with rounded ends and a keyhole.
 def on_left(points):
     return [project(*L, x, y) for x, y in points]
-
-def circle(cx, cy, r, start=0, end=360, steps=24):
-    return [(cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a)))
-            for a in (start + (end - start) * i / steps for i in range(steps + 1))]
 
 px, top, bottom, half = 56.5, 70.5, 81.5, 2.6
 plate = on_left(circle(px, top, half, 180, 360) + circle(px, bottom, half, 0, 180))
@@ -140,5 +144,6 @@ print(f'''<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewB
   <path d="{path(chip)}" fill="url(#gold)"/>
   <path d="{contacts}" stroke="#c88800" stroke-width=".9" fill="none"/>
   </g>
-  <path d="M30 112V58a34 34 0 0 1 68 0v54" fill="none" stroke="#865e3c" stroke-opacity=".5" stroke-width="2"/>
+  <!-- The edge of the stone, all on the stone's side of the doorway. -->
+  <path d="M29 112V58a35 35 0 0 1 70 0v54" fill="none" stroke="#a47552" stroke-width="2"/>
 </svg>''')
