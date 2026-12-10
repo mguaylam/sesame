@@ -20,6 +20,8 @@ mod cbor;
 mod credentials;
 mod error;
 mod info;
+#[cfg(feature = "pcsc")]
+pub mod pcsc;
 pub mod pin;
 mod status;
 #[cfg(test)]
