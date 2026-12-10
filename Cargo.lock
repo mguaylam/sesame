@@ -1101,6 +1101,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sesame-iso7816"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "pcsc",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "sha2"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
