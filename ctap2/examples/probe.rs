@@ -3,10 +3,28 @@
 //!
 //! Read-only: it never asks for a PIN and never writes to a card.
 
-use ctap2::Authenticator;
+use ctap2::hid::{self, HidTransport};
 use ctap2::pcsc::{Monitor, PcscTransport};
+use ctap2::{Authenticator, Transport};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    for device in hid::devices() {
+        println!(
+            "{} {:04x}:{:04x} {}",
+            device.path.display(),
+            device.vendor_id,
+            device.product_id,
+            device.name
+        );
+        match HidTransport::open(&device.path)
+            .map_err(ctap2::Error::from)
+            .and_then(Authenticator::new)
+        {
+            Ok(authenticator) => describe(authenticator),
+            Err(error) => println!("  {error}"),
+        }
+    }
+
     let mut monitor = Monitor::new()?;
     monitor.wait()?;
     let readers = monitor.readers();
@@ -25,13 +43,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let authenticator = PcscTransport::connect(&reader.name)
             .map_err(ctap2::Error::from)
             .and_then(Authenticator::new);
-        let mut authenticator = match authenticator {
+        let authenticator = match authenticator {
             Ok(authenticator) => authenticator,
             Err(error) => {
                 println!("  {error}");
                 continue;
             }
         };
+        describe(authenticator);
+    }
+    Ok(())
+}
+
+fn describe<T: Transport>(mut authenticator: Authenticator<T>) {
+    {
         let info = authenticator.info().clone();
         println!("  versions      {}", info.versions.join(", "));
         println!("  extensions    {}", info.extensions.join(", "));
@@ -55,5 +80,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    Ok(())
 }

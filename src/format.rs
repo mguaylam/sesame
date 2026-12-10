@@ -6,6 +6,7 @@ use std::ffi::CStr;
 
 use ctap2::{AuthenticatorInfo, Error, PinRetries, Status, TransportError};
 
+use crate::device::DeviceId;
 use crate::i18n::{gettext, ngettext};
 
 /// Fills `{}` in a plural message with `n`.
@@ -19,8 +20,17 @@ pub fn device_title(contactless: bool) -> String {
     if contactless { gettext("Contactless Card") } else { gettext("Smart Card") }
 }
 
+/// How a device is connected: the reader of a card, or the USB node of a
+/// key.
+pub fn connection(device: &DeviceId) -> String {
+    match device {
+        DeviceId::Pcsc(reader) => reader_name(reader),
+        DeviceId::Hid(path) => gettext("USB ({})").replace("{}", &path.display().to_string()),
+    }
+}
+
 /// A reader name without the slot numbers PC/SC appends to it.
-pub fn reader_name(reader: &CStr) -> String {
+fn reader_name(reader: &CStr) -> String {
     let name = reader.to_string_lossy();
     // "Vendor Model [Interface] (serial) 00 00" → "Vendor Model [Interface]"
     match name.find(" (") {

@@ -2,9 +2,9 @@
 
 Sésame is a GNOME app for managing FIDO2 security keys: see what a key
 supports, set or change its PIN, and review or delete the passkeys it stores.
-It talks to keys over PC/SC, so it also works with Java Cards running
-[FIDO2Applet](https://github.com/BryanJacobs/FIDO2Applet) in an ordinary
-smart card reader; USB HID keys are planned.
+It talks to USB keys over HID and to cards over PC/SC, so it also works with
+Java Cards running [FIDO2Applet](https://github.com/BryanJacobs/FIDO2Applet)
+in an ordinary smart card reader.
 
 Every write to a key asks for confirmation, the PIN is never stored, and the
 app cannot reset a key.
@@ -45,8 +45,9 @@ flatpak-builder --user --install --force-clean _flatpak io.github.mguaylam.Sesam
 flatpak run io.github.mguaylam.Sesame
 ```
 
-The Flatpak only gets `--socket=pcsc`: no network, no device access. The host
-must run `pcscd`. The build runs the tests and validates the desktop entry,
+The Flatpak gets `--socket=pcsc` for cards and `--device=all` for USB keys:
+Flatpak has no narrower permission that covers `/dev/hidraw*`. It has no
+network access. Cards need `pcscd` on the host. The build runs the tests and validates the desktop entry,
 metainfo and schema.
 
 ### Working on the code without rebuilding the Flatpak

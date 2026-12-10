@@ -48,6 +48,12 @@ pub trait Transport {
     fn exclusive(&mut self, work: &mut dyn FnMut(&mut dyn Channel) -> Result<(), Error>) -> Result<(), Error>;
 }
 
+impl<T: Transport + ?Sized> Transport for Box<T> {
+    fn exclusive(&mut self, work: &mut dyn FnMut(&mut dyn Channel) -> Result<(), Error>) -> Result<(), Error> {
+        (**self).exclusive(work)
+    }
+}
+
 /// Exclusive access to an authenticator, inside [`Transport::exclusive`].
 pub trait Channel {
     /// Sends `command` with its CBOR `payload` and returns the raw reply:
