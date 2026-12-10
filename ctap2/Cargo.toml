@@ -11,7 +11,8 @@ publish.workspace = true
 name = "ctap2"
 
 [features]
-default = ["pcsc"]
+default = ["hid", "pcsc"]
+hid = []
 # The PC/SC transport. Without it the crate builds and tests with no system
 # library at all.
 pcsc = ["dep:pcsc"]
@@ -36,4 +37,4 @@ hex = "0.4"
 
 [[example]]
 name = "probe"
-required-features = ["pcsc"]
+required-features = ["hid", "pcsc"]

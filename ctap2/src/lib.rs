@@ -19,6 +19,8 @@ mod authenticator;
 mod cbor;
 mod credentials;
 mod error;
+#[cfg(feature = "hid")]
+pub mod hid;
 mod info;
 #[cfg(feature = "pcsc")]
 pub mod pcsc;
