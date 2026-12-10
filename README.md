@@ -9,6 +9,22 @@ smart card reader; USB HID keys are planned.
 Every write to a key asks for confirmation, the PIN is never stored, and the
 app cannot reset a key.
 
+## Security
+
+- A write (setting or changing the PIN, deleting a passkey) reaches the card
+  only after a confirmation dialog: the worker accepts writes wrapped in a
+  `Confirmed` value that only that dialog can build.
+- The attempts left are read and shown before every PIN entry, and a PIN is
+  sent once per click, never retried by the app.
+- PINs, shared secrets and PIN tokens live in buffers that are wiped when
+  dropped and hidden from `Debug`. PIN tokens stay on the worker thread and
+  are dropped when the passkeys page closes, when the card goes away and when
+  the window closes. Logs carry command names, status codes and lengths only.
+- `sesame-ctap2` has no `authenticatorReset` and no `authenticatorConfig`.
+
+FIDO2Applet invalidates the PIN token after every write, so deleting a second
+passkey asks for the PIN again.
+
 ## Layout
 
 | Path | What |
@@ -30,7 +46,30 @@ flatpak run io.github.mguaylam.Sesame
 ```
 
 The Flatpak only gets `--socket=pcsc`: no network, no device access. The host
-must run `pcscd`.
+must run `pcscd`. The build runs the tests and validates the desktop entry,
+metainfo and schema.
+
+### Working on the code without rebuilding the Flatpak
+
+The GNOME SDK has no pcsc-lite, but the Flatpak build leaves the client
+library in `_flatpak/files/lib`. Point `pcsc-sys` at it and run Cargo inside
+the SDK:
+
+```sh
+flatpak run --socket=pcsc --filesystem="$PWD" --cwd="$PWD" --command=sh org.gnome.Sdk//51 -c '
+  export PATH=$PATH:/usr/lib/sdk/rust-stable/bin CARGO_HOME=$PWD/.flatpak/cargo
+  export PCSC_LIB_DIR=$PWD/_flatpak/files/lib LD_LIBRARY_PATH=$PWD/_flatpak/files/lib
+  cargo test --workspace --target-dir .flatpak/target
+  cargo clippy --workspace --all-targets --target-dir .flatpak/target'
+```
+
+`cargo run -p sesame-ctap2 --example probe` (same environment) lists the
+readers and prints what each FIDO card reports, including the attempts left.
+It never asks for a PIN and never writes.
+
+The CTAP2 tests run against an in-memory authenticator written from the
+specification: it checks every MAC, counts wrong PINs like a real key and
+records each request, so no card is needed.
 
 ## License
 
