@@ -6,6 +6,7 @@ resolver = "3"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
+repository = "https://github.com/mguaylam/sesame"
 rust-version = "1.92"
 publish = false
 
@@ -15,6 +16,7 @@ description = "Manage the PIN and passkeys of FIDO2 security keys"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
