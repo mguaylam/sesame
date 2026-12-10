@@ -134,6 +134,21 @@ impl AuthenticatorInfo {
             .unwrap_or(4)
     }
 
+    /// Whether `other` reports the same model, firmware and capabilities:
+    /// what one authenticator reached two ways, such as a card and the
+    /// USB device a bridge makes of it, looks like. Settings and counters
+    /// that change with use are left out. Two keys of one model and
+    /// firmware look the same too.
+    pub fn looks_like(&self, other: &Self) -> bool {
+        self.aaguid == other.aaguid
+            && self.versions == other.versions
+            && self.extensions == other.extensions
+            && self.pin_uv_auth_protocols == other.pin_uv_auth_protocols
+            && self.algorithms == other.algorithms
+            && self.firmware_version == other.firmware_version
+            && self.max_credential_id_length == other.max_credential_id_length
+    }
+
     /// Whether the authenticator requires user verification (the PIN, on
     /// a card) for every operation, if it reports it.
     pub fn always_uv(&self) -> Option<bool> {

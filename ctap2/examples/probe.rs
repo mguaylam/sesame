@@ -10,11 +10,12 @@ use ctap2::{Authenticator, Transport};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     for device in hid::devices() {
         println!(
-            "{} {:04x}:{:04x} {}",
+            "{} {:04x}:{:04x} {}{}",
             device.path.display(),
             device.vendor_id,
             device.product_id,
-            device.name
+            device.name,
+            if device.emulated { " (emulated USB)" } else { "" }
         );
         match HidTransport::open(&device.path)
             .map_err(ctap2::Error::from)
