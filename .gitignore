@@ -1,0 +1,7 @@
+/target/
+/_build/
+/.flatpak/
+/.flatpak-builder/
+/_flatpak/
+/repo/
+/vendor/
