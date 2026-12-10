@@ -41,7 +41,7 @@ impl Secret {
     }
 
     /// Checks the length of a new secret.
-    pub(crate) fn check_length(&self, min: usize, max: usize) -> Result<(), SecretError> {
+    pub fn check_length(&self, min: usize, max: usize) -> Result<(), SecretError> {
         match self.len() {
             n if n < min => Err(SecretError::TooShort { min }),
             n if n > max => Err(SecretError::TooLong { max }),

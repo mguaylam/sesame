@@ -18,8 +18,10 @@ const INS_CHANGE_REFERENCE_DATA: u8 = 0x24;
 const INS_RESET_RETRY_COUNTER: u8 = 0x2c;
 const PIN_REFERENCE: u8 = 0x80;
 const PUK_REFERENCE: u8 = 0x81;
-const MIN_LENGTH: usize = 6;
-const MAX_LENGTH: usize = 8;
+/// The shortest PIN or PUK, in bytes.
+pub const MIN_LENGTH: usize = 6;
+/// The longest PIN or PUK, in bytes.
+pub const MAX_LENGTH: usize = 8;
 
 /// Which secret.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
