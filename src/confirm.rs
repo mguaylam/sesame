@@ -11,7 +11,9 @@ use std::cell::RefCell;
 
 use adw::prelude::*;
 use ctap2::{CredentialId, Pin};
+use iso7816::Secret;
 
+use crate::card_pins::CardPinKind;
 use crate::device::DeviceId;
 use crate::i18n::gettext;
 
@@ -39,6 +41,15 @@ pub struct PinChange {
 pub struct Deletion {
     pub device_id: DeviceId,
     pub credential: CredentialId,
+}
+
+/// Changing or unblocking a PIN of the OpenPGP or PIV application.
+pub struct CardPinWrite {
+    pub device_id: DeviceId,
+    pub kind: CardPinKind,
+    /// The current PIN, the admin PIN or the PUK, depending on `kind`.
+    pub authority: Secret,
+    pub new: Secret,
 }
 
 /// The question a confirmation dialog asks.

@@ -23,7 +23,10 @@ use ctap2::{
     PinRetries, PinToken, RelyingParty, Status, Transport, TransportError,
 };
 
-use crate::confirm::{Confirmed, Deletion, PinChange};
+use iso7816::{PcscCard, openpgp, piv};
+
+use crate::card_pins::{CardApps, CardPinKind};
+use crate::confirm::{CardPinWrite, Confirmed, Deletion, PinChange};
 use crate::device::DeviceId;
 
 /// What the interface asks of the worker.
@@ -40,6 +43,10 @@ pub enum Request {
     ChangePin(Confirmed<PinChange>),
     /// Delete a passkey, first exchanging `pin` for a new token if given.
     Delete { deletion: Confirmed<Deletion>, pin: Option<Pin> },
+    /// Read the OpenPGP and PIV counters again.
+    CardStatus(DeviceId),
+    /// Change or unblock an OpenPGP or PIV PIN.
+    CardPin(Confirmed<CardPinWrite>),
     /// Disconnect, dropping the PIN token.
     Close(DeviceId),
 }
@@ -52,8 +59,16 @@ pub enum Event {
     HidDevices(Vec<HidDevice>),
     /// The smart card service cannot be reached; the monitor keeps trying.
     ServiceUnavailable,
-    /// A card was opened.
-    Opened { device_id: DeviceId, info: Box<AuthenticatorInfo>, retries: Option<PinRetries> },
+    /// A security key was opened. `info` is `None` for a card without a
+    /// FIDO applet but with OpenPGP or PIV.
+    Opened { device_id: DeviceId, info: Option<Box<AuthenticatorInfo>>, retries: Option<PinRetries>, apps: CardApps },
+    /// The OpenPGP and PIV counters were read.
+    CardStatus { device_id: DeviceId, apps: CardApps },
+    /// An OpenPGP or PIV PIN was changed or unblocked.
+    CardPinChanged { device_id: DeviceId, kind: CardPinKind, apps: CardApps },
+    /// An OpenPGP or PIV PIN change failed; `apps` holds the counters read
+    /// afterwards.
+    CardPinFailed { device_id: DeviceId, kind: CardPinKind, error: iso7816::Error, apps: CardApps },
     /// The PIN retry counter was read.
     Retries { device_id: DeviceId, retries: PinRetries },
     /// The PIN was accepted and the passkeys were read.
@@ -232,6 +247,8 @@ struct Session {
 #[derive(Default)]
 struct Worker {
     sessions: HashMap<DeviceId, Session>,
+    /// Cards with an OpenPGP or PIV application.
+    cards: HashMap<DeviceId, PcscCard>,
 }
 
 impl Worker {
@@ -248,7 +265,7 @@ impl Worker {
     fn handle(&mut self, request: Request) -> Option<Event> {
         match request {
             Request::Open(device_id) => Some(match self.open(&device_id) {
-                Ok((info, retries)) => Event::Opened { device_id, info: Box::new(info), retries },
+                Ok((info, retries, apps)) => Event::Opened { device_id, info: info.map(Box::new), retries, apps },
                 Err(error) => self.failed(device_id, Operation::Open, error),
             }),
             Request::Retries(device_id) => Some(match self.session(&device_id).and_then(|s| s.authenticator.pin_retries()) {
@@ -270,7 +287,28 @@ impl Worker {
             }
             Request::Close(device_id) => {
                 self.sessions.remove(&device_id);
+                self.cards.remove(&device_id);
                 None
+            }
+            Request::CardStatus(device_id) => {
+                let apps = self.card_apps(&device_id);
+                Some(Event::CardStatus { device_id, apps })
+            }
+            Request::CardPin(write) => {
+                let CardPinWrite { device_id, kind, authority, new } = write.into_inner();
+                let result = match self.cards.get_mut(&device_id) {
+                    Some(card) => card.transaction(|card| kind.run(card, &authority, &new)),
+                    None => Err(iso7816::Error::Removed),
+                };
+                drop((authority, new));
+                let apps = self.card_apps(&device_id);
+                Some(match result {
+                    Ok(()) => Event::CardPinChanged { device_id, kind, apps },
+                    Err(error) => {
+                        log::debug!("{kind:?} failed: {error}");
+                        Event::CardPinFailed { device_id, kind, error, apps }
+                    }
+                })
             }
             Request::ChangePin(change) => {
                 let PinChange { device_id, current, new } = change.into_inner();
@@ -284,17 +322,49 @@ impl Worker {
         }
     }
 
-    fn open(&mut self, device_id: &DeviceId) -> Result<(AuthenticatorInfo, Option<PinRetries>), Error> {
+    fn open(&mut self, device_id: &DeviceId) -> Result<(Option<AuthenticatorInfo>, Option<PinRetries>, CardApps), Error> {
         self.sessions.remove(device_id);
-        let transport: Box<dyn Transport + Send> = match device_id {
-            DeviceId::Pcsc(reader) => Box::new(PcscTransport::connect(reader)?),
-            DeviceId::Hid(path) => Box::new(HidTransport::open(path)?),
+        self.cards.remove(device_id);
+
+        // Read OpenPGP and PIV first: selecting them deselects the FIDO
+        // applet, which the FIDO transport then selects again.
+        if let DeviceId::Pcsc(reader) = device_id
+            && let Ok(card) = PcscCard::connect(reader)
+        {
+            self.cards.insert(device_id.clone(), card);
+        }
+        let apps = self.card_apps(device_id);
+        if apps.is_empty() {
+            self.cards.remove(device_id);
+        }
+
+        let transport: Result<Box<dyn Transport + Send>, TransportError> = match device_id {
+            DeviceId::Pcsc(reader) => PcscTransport::connect(reader).map(|t| Box::new(t) as _),
+            DeviceId::Hid(path) => HidTransport::open(path).map(|t| Box::new(t) as _),
         };
-        let mut authenticator = Authenticator::new(transport)?;
+        let authenticator = transport.map_err(Error::from).and_then(Authenticator::new);
+        let mut authenticator = match authenticator {
+            Ok(authenticator) => authenticator,
+            // A card with OpenPGP or PIV but no FIDO applet is still useful.
+            Err(Error::Transport(TransportError::NotFido)) if !apps.is_empty() => return Ok((None, None, apps)),
+            Err(error) => return Err(error),
+        };
         let info = authenticator.info().clone();
         let retries = if info.supports_pin() { authenticator.pin_retries().ok() } else { None };
         self.sessions.insert(device_id.clone(), Session { authenticator, token: None });
-        Ok((info, retries))
+        Ok((Some(info), retries, apps))
+    }
+
+    /// Reads the OpenPGP and PIV counters, if the card has those
+    /// applications.
+    fn card_apps(&mut self, device_id: &DeviceId) -> CardApps {
+        let Some(card) = self.cards.get_mut(device_id) else {
+            return CardApps::default();
+        };
+        CardApps {
+            openpgp: card.transaction(openpgp::status).ok(),
+            piv: card.transaction(piv::status).ok(),
+        }
     }
 
     fn change_pin(

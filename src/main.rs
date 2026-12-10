@@ -17,6 +17,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod application;
+mod card_pins;
 mod change_pin_dialog;
 mod config;
 mod confirm;

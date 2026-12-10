@@ -6,12 +6,14 @@ use adw::prelude::*;
 use adw::subclass::prelude::*;
 use ctap2::hid::HidDevice;
 use ctap2::pcsc::Reader;
-use ctap2::{AuthenticatorInfo, CredentialId, PinRetries};
+use ctap2::{AuthenticatorInfo, CredentialId, Pin, PinRetries};
 use gtk::{gio, glib};
+use iso7816::Secret;
 
-use crate::change_pin_dialog::ChangePinDialog;
+use crate::card_pins::{self, CardApps, CardPinKind};
+use crate::change_pin_dialog::{Attempts, ChangePinDialog, Typed};
 use crate::config::APP_ID;
-use crate::confirm::{self, Confirmed, Deletion, PinChange, Question};
+use crate::confirm::{self, CardPinWrite, Confirmed, Deletion, PinChange, Question};
 use crate::device::DeviceId;
 use crate::format;
 use crate::i18n::gettext;
@@ -41,7 +43,8 @@ struct PasskeyRow {
 
 enum DeviceState {
     Opening,
-    Ready { info: Box<AuthenticatorInfo>, retries: Option<PinRetries> },
+    /// `info` is `None` for a card without FIDO but with OpenPGP or PIV.
+    Ready { info: Option<Box<AuthenticatorInfo>>, retries: Option<PinRetries>, apps: CardApps },
     Failed { message: String },
 }
 
@@ -84,6 +87,22 @@ mod imp {
         #[template_child]
         pub passkeys_row: TemplateChild<adw::ActionRow>,
         #[template_child]
+        pub openpgp_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        pub openpgp_user_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub openpgp_admin_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub openpgp_unblock_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub piv_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        pub piv_pin_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub piv_puk_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub piv_unblock_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
         pub versions_row: TemplateChild<adw::ActionRow>,
         #[template_child]
         pub storage_row: TemplateChild<adw::ActionRow>,
@@ -120,6 +139,9 @@ mod imp {
         pub room: Cell<Option<u64>>,
         /// The open set-or-change PIN dialog and its device.
         pub change_dialog: RefCell<Option<(DeviceId, Rc<ChangePinDialog>)>>,
+        /// The open OpenPGP or PIV PIN dialog, its device and what it
+        /// changes.
+        pub card_dialog: RefCell<Option<(DeviceId, CardPinKind, Rc<ChangePinDialog>)>>,
         /// An approved deletion waiting for the PIN.
         pub pending_deletion: RefCell<Option<Confirmed<Deletion>>>,
     }
@@ -214,6 +236,20 @@ impl SesameWindow {
             self,
             move |_| window.ask_for_new_pin()
         ));
+        for (row, kind) in [
+            (&imp.openpgp_user_row, CardPinKind::OpenPgpUser),
+            (&imp.openpgp_admin_row, CardPinKind::OpenPgpAdmin),
+            (&imp.openpgp_unblock_row, CardPinKind::OpenPgpUnblock),
+            (&imp.piv_pin_row, CardPinKind::PivPin),
+            (&imp.piv_puk_row, CardPinKind::PivPuk),
+            (&imp.piv_unblock_row, CardPinKind::PivUnblock),
+        ] {
+            row.connect_activated(glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |_| window.ask_for_card_pin(kind)
+            ));
+        }
         imp.device_view.connect_popped(glib::clone!(
             #[weak(rename_to = window)]
             self,
@@ -249,8 +285,39 @@ impl SesameWindow {
             Event::Readers(readers) => self.update_readers(readers),
             Event::HidDevices(keys) => self.update_hid(keys),
             Event::ServiceUnavailable => self.service_unavailable(),
-            Event::Opened { device_id, info, retries } => {
-                self.set_state(&device_id, DeviceState::Ready { info, retries });
+            Event::Opened { device_id, info, retries, apps } => {
+                self.set_state(&device_id, DeviceState::Ready { info, retries, apps });
+            }
+            Event::CardStatus { device_id, apps } => {
+                if let Some((kind, dialog)) = self.card_dialog_for(&device_id) {
+                    dialog.set_attempts(kind.attempts(&apps));
+                }
+                self.set_apps(&device_id, apps);
+            }
+            Event::CardPinChanged { device_id, kind, apps } => {
+                self.set_writing(false);
+                if let Some((_, dialog)) = self.card_dialog_for(&device_id) {
+                    dialog.close();
+                }
+                self.set_apps(&device_id, apps);
+                self.toast(&kind.done());
+            }
+            Event::CardPinFailed { device_id, kind, error, apps } => {
+                self.set_writing(false);
+                let message = card_pins::error_message(&error);
+                let attempts = match (kind.attempts(&apps), &error) {
+                    // The PUK counter is only known from a failed try.
+                    (Attempts::NotReported, iso7816::Error::WrongPin { retries: Some(n) }) => {
+                        Attempts::Left((*n).into())
+                    }
+                    (_, iso7816::Error::Blocked) => Attempts::Blocked,
+                    (attempts, _) => attempts,
+                };
+                match self.card_dialog_for(&device_id) {
+                    Some((_, dialog)) => dialog.fail(&message, attempts),
+                    None => self.toast(&message),
+                }
+                self.set_apps(&device_id, apps);
             }
             Event::Retries { device_id, retries } => {
                 self.set_retries(&device_id, Some(retries));
@@ -258,19 +325,19 @@ impl SesameWindow {
                     dialog.set_retries(Some(retries));
                 }
                 if let Some(dialog) = self.change_dialog_for(&device_id) {
-                    dialog.set_retries(Some(retries));
+                    dialog.set_attempts(format::attempts(Some(retries)));
                 }
             }
             Event::PinChanged { device_id, info, retries } => {
                 self.set_writing(false);
                 let was_set = matches!(
                     self.imp().devices.borrow().iter().find(|d| d.device_id == device_id).map(|d| &d.state),
-                    Some(DeviceState::Ready { info, .. }) if info.pin_is_set()
+                    Some(DeviceState::Ready { info: Some(info), .. }) if info.pin_is_set()
                 );
                 if let Some(dialog) = self.change_dialog_for(&device_id) {
                     dialog.close();
                 }
-                self.set_state(&device_id, DeviceState::Ready { info, retries });
+                self.set_fido(&device_id, info, retries);
                 self.toast(&if was_set { gettext("PIN changed") } else { gettext("PIN set") });
             }
             Event::Deleted { device_id, credential } => {
@@ -310,7 +377,7 @@ impl SesameWindow {
                     Operation::ChangePin => {
                         self.set_writing(false);
                         match self.change_dialog_for(&device_id) {
-                            Some(dialog) => dialog.fail(&message, retries),
+                            Some(dialog) => dialog.fail(&message, self.change_attempts(&device_id, retries)),
                             None => self.toast(&message),
                         }
                     }
@@ -323,7 +390,7 @@ impl SesameWindow {
                     }
                     Operation::Retries | Operation::Unlock => {
                         if let Some(dialog) = self.change_dialog_for(&device_id) {
-                            dialog.fail(&message, retries);
+                            dialog.fail(&message, self.change_attempts(&device_id, retries));
                         } else if let Some(dialog) = self.pin_dialog_for(&device_id) {
                             dialog.fail(&message, retries);
                         } else {
@@ -472,6 +539,9 @@ impl SesameWindow {
         if let Some(dialog) = self.change_dialog_for(device_id) {
             dialog.close();
         }
+        if let Some((_, dialog)) = self.card_dialog_for(device_id) {
+            dialog.close();
+        }
         if imp.unlocked.borrow().as_ref() == Some(device_id) {
             imp.device_view.pop_to_tag("overview");
             self.toast(&gettext("The security key was removed. Its passkeys are no longer shown."));
@@ -527,11 +597,51 @@ impl SesameWindow {
             device.state = state;
             device.row.set_subtitle(&match &device.state {
                 DeviceState::Opening => gettext("Reading…"),
-                DeviceState::Ready { info, .. } => format::versions(info),
+                DeviceState::Ready { info: Some(info), .. } => format::versions(info),
+                DeviceState::Ready { info: None, apps, .. } => {
+                    let mut names = Vec::new();
+                    if apps.openpgp.is_some() {
+                        names.push("OpenPGP");
+                    }
+                    if apps.piv.is_some() {
+                        names.push("PIV");
+                    }
+                    names.join(" · ")
+                }
                 DeviceState::Failed { message } => message.clone(),
             });
         }
         self.show_selected();
+    }
+
+    /// Records what the FIDO applet reports after a PIN change.
+    fn set_fido(&self, device_id: &DeviceId, new_info: Box<AuthenticatorInfo>, new_retries: Option<PinRetries>) {
+        let imp = self.imp();
+        if let Some(device) = imp.devices.borrow_mut().iter_mut().find(|d| d.device_id == *device_id)
+            && let DeviceState::Ready { info, retries, .. } = &mut device.state
+        {
+            *info = Some(new_info);
+            *retries = new_retries;
+        }
+        self.show_selected();
+    }
+
+    /// Records the OpenPGP and PIV counters as last read.
+    fn set_apps(&self, device_id: &DeviceId, new: CardApps) {
+        let imp = self.imp();
+        if let Some(device) = imp.devices.borrow_mut().iter_mut().find(|d| d.device_id == *device_id)
+            && let DeviceState::Ready { apps, .. } = &mut device.state
+        {
+            *apps = new;
+        }
+        self.show_selected();
+    }
+
+    fn apps_of(&self, device_id: &DeviceId) -> Option<CardApps> {
+        match self.imp().devices.borrow().iter().find(|d| d.device_id == *device_id) {
+            Some(Device { state: DeviceState::Ready { apps, .. }, .. }) => Some(apps.clone()),
+            _ => None,
+        }
     }
 
     fn set_retries(&self, device_id: &DeviceId, new: Option<PinRetries>) {
@@ -564,15 +674,36 @@ impl SesameWindow {
                     .set_description(Some(&glib::markup_escape_text(message)));
                 imp.overview_stack.set_visible_child_name("message");
             }
-            DeviceState::Ready { info, retries } => {
-                self.show_info(device, info, *retries);
+            DeviceState::Ready { info, retries, apps } => {
+                self.show_info(device, info.as_deref(), *retries);
+                self.show_card_apps(apps);
                 imp.overview_stack.set_visible_child_name("device");
             }
         }
     }
 
-    fn show_info(&self, device: &Device, info: &AuthenticatorInfo, retries: Option<PinRetries>) {
+    fn show_info(&self, device: &Device, info: Option<&AuthenticatorInfo>, retries: Option<PinRetries>) {
         let imp = self.imp();
+        let set = |row: &adw::ActionRow, value: Option<String>| {
+            row.set_visible(value.as_ref().is_some_and(|v| !v.is_empty()));
+            row.set_subtitle(value.as_deref().unwrap_or_default());
+        };
+        set(&imp.reader_row, Some(format::connection(&device.device_id)));
+        let Some(info) = info else {
+            imp.pin_group.set_visible(false);
+            imp.passkeys_group.set_visible(false);
+            for row in [
+                &imp.versions_row,
+                &imp.storage_row,
+                &imp.algorithms_row,
+                &imp.extensions_row,
+                &imp.aaguid_row,
+                &imp.firmware_row,
+            ] {
+                row.set_visible(false);
+            }
+            return;
+        };
         imp.pin_group.set_visible(info.supports_pin());
         imp.pin_row.set_subtitle(&format::pin_state(info, retries));
         // A first PIN can always be set; changing needs a usable PIN.
@@ -591,17 +722,57 @@ impl SesameWindow {
             gettext("Unavailable until the PIN can be used again")
         });
 
-        let set = |row: &adw::ActionRow, value: Option<String>| {
-            row.set_visible(value.as_ref().is_some_and(|v| !v.is_empty()));
-            row.set_subtitle(value.as_deref().unwrap_or_default());
-        };
         set(&imp.versions_row, Some(format::versions(info)));
         set(&imp.storage_row, info.remaining_discoverable_credentials.map(format::room));
         set(&imp.algorithms_row, Some(format::algorithms(info)));
         set(&imp.extensions_row, Some(info.extensions.join(", ")));
         set(&imp.aaguid_row, Some(format::aaguid(info)));
         set(&imp.firmware_row, info.firmware_version.map(|v| v.to_string()));
-        set(&imp.reader_row, Some(format::connection(&device.device_id)));
+    }
+
+    /// Shows the OpenPGP and PIV secrets and their counters.
+    fn show_card_apps(&self, apps: &CardApps) {
+        let imp = self.imp();
+        let show = |row: &adw::ActionRow, kind: CardPinKind, usable: bool| {
+            let attempts = kind.attempts(apps);
+            if !matches!(kind, CardPinKind::OpenPgpUnblock | CardPinKind::PivUnblock) {
+                row.set_subtitle(&format::counter(attempts));
+            }
+            row.set_sensitive(usable && !matches!(attempts, Attempts::Blocked | Attempts::Reading));
+        };
+
+        imp.openpgp_group.set_visible(apps.openpgp.is_some());
+        if let Some(status) = &apps.openpgp {
+            // Group descriptions are parsed as markup.
+            let mut description = gettext("Version {version} · serial {serial}")
+                .replace("{version}", &format!("{}.{}", status.version.0, status.version.1))
+                .replace("{serial}", &status.serial_number());
+            if status.kdf {
+                description = format!(
+                    "{description}\n{}",
+                    gettext("This card turns PINs into keys before checking them, which Sésame does not support yet.")
+                );
+            }
+            imp.openpgp_group.set_description(Some(&glib::markup_escape_text(&description)));
+            for (row, kind) in [
+                (&imp.openpgp_user_row, CardPinKind::OpenPgpUser),
+                (&imp.openpgp_admin_row, CardPinKind::OpenPgpAdmin),
+                (&imp.openpgp_unblock_row, CardPinKind::OpenPgpUnblock),
+            ] {
+                show(row, kind, !status.kdf);
+            }
+        }
+
+        imp.piv_group.set_visible(apps.piv.is_some());
+        if apps.piv.is_some() {
+            for (row, kind) in [
+                (&imp.piv_pin_row, CardPinKind::PivPin),
+                (&imp.piv_puk_row, CardPinKind::PivPuk),
+                (&imp.piv_unblock_row, CardPinKind::PivUnblock),
+            ] {
+                show(row, kind, true);
+            }
+        }
     }
 
     fn pin_dialog_for(&self, device_id: &DeviceId) -> Option<Rc<PinDialog>> {
@@ -838,18 +1009,21 @@ impl SesameWindow {
         let imp = self.imp();
         let Some(device_id) = imp.selected.borrow().clone() else { return };
         let (changing, min_length) = match imp.devices.borrow().iter().find(|d| d.device_id == device_id) {
-            Some(Device { state: DeviceState::Ready { info, .. }, .. }) => (info.pin_is_set(), info.min_pin_length()),
+            Some(Device { state: DeviceState::Ready { info: Some(info), .. }, .. }) => {
+                (info.pin_is_set(), info.min_pin_length())
+            }
             _ => return,
         };
         let dialog = ChangePinDialog::new(
-            changing,
-            min_length,
+            format::fido_pin_dialog(changing, min_length),
             glib::clone!(
                 #[weak(rename_to = window)]
                 self,
                 #[strong]
                 device_id,
-                move |current, new| window.confirm_pin_change(PinChange { device_id: device_id.clone(), current, new })
+                #[upgrade_or]
+                Ok(()),
+                move |current, new| window.submit_new_pin(&device_id, min_length, current, new)
             ),
         );
         dialog.connect_closed(glib::clone!(
@@ -864,6 +1038,97 @@ impl SesameWindow {
         if changing {
             self.send(Request::Retries(device_id));
         }
+    }
+
+    /// The attempts to show in the FIDO2 PIN dialog after a failure.
+    fn change_attempts(&self, device_id: &DeviceId, retries: Option<PinRetries>) -> Attempts {
+        let changing = matches!(
+            self.imp().devices.borrow().iter().find(|d| d.device_id == *device_id).map(|d| &d.state),
+            Some(DeviceState::Ready { info: Some(info), .. }) if info.pin_is_set()
+        );
+        if changing { format::attempts(retries) } else { Attempts::NotNeeded }
+    }
+
+    fn card_dialog_for(&self, device_id: &DeviceId) -> Option<(CardPinKind, Rc<ChangePinDialog>)> {
+        match &*self.imp().card_dialog.borrow() {
+            Some((r, kind, dialog)) if r == device_id => Some((*kind, dialog.clone())),
+            _ => None,
+        }
+    }
+
+    /// Opens the dialog that changes or unblocks an OpenPGP or PIV secret
+    /// of the selected card. The counters are read again first.
+    fn ask_for_card_pin(&self, kind: CardPinKind) {
+        let imp = self.imp();
+        let Some(device_id) = imp.selected.borrow().clone() else { return };
+        let Some(apps) = self.apps_of(&device_id) else { return };
+        let dialog = ChangePinDialog::new(
+            kind.dialog(&apps),
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                #[strong]
+                device_id,
+                #[upgrade_or]
+                Ok(()),
+                move |authority, new| window.submit_card_pin(&device_id, kind, authority, new)
+            ),
+        );
+        dialog.connect_closed(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move || {
+                window.imp().card_dialog.take();
+            }
+        ));
+        imp.card_dialog.replace(Some((device_id.clone(), kind, dialog.clone())));
+        dialog.present(self);
+        // Wait for a fresh count before anything can be typed.
+        dialog.set_attempts(Attempts::Reading);
+        self.send(Request::CardStatus(device_id));
+    }
+
+    /// Checks what was typed in the FIDO2 PIN dialog, then asks for
+    /// confirmation.
+    fn submit_new_pin(&self, device_id: &DeviceId, min_length: usize, current: Option<Typed>, new: Typed) -> Result<(), String> {
+        let new = Pin::new(&new)
+            .and_then(|pin| pin.check_new(min_length).map(|()| pin))
+            .map_err(|error| format::new_pin_message(error, min_length))?;
+        let current = current
+            .map(|current| Pin::new(&current))
+            .transpose()
+            .map_err(|_| gettext("The current PIN is not valid."))?;
+        self.confirm_pin_change(PinChange { device_id: device_id.clone(), current, new });
+        Ok(())
+    }
+
+    /// Checks what was typed in an OpenPGP or PIV dialog, then asks for
+    /// confirmation.
+    fn submit_card_pin(&self, device_id: &DeviceId, kind: CardPinKind, authority: Option<Typed>, new: Typed) -> Result<(), String> {
+        let apps = self.apps_of(device_id).unwrap_or_default();
+        let new = Secret::new(&new).map_err(|error| card_pins::secret_message(error, 0, 127))?;
+        kind.check_new(&new, &apps)?;
+        let Some(Ok(authority)) = authority.as_deref().map(|text| Secret::new(text)) else {
+            return Err(gettext("Fill in every field."));
+        };
+        self.confirm_card_pin(CardPinWrite { device_id: device_id.clone(), kind, authority, new });
+        Ok(())
+    }
+
+    fn confirm_card_pin(&self, write: CardPinWrite) {
+        let question = write.kind.question();
+        let on_confirm = glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |write: Confirmed<CardPinWrite>| {
+                if let Some((_, dialog)) = window.card_dialog_for(&write.get().device_id) {
+                    dialog.set_busy();
+                }
+                window.set_writing(true);
+                window.send(Request::CardPin(write));
+            }
+        );
+        confirm::ask(self, question, write, on_confirm);
     }
 
     fn confirm_pin_change(&self, change: PinChange) {

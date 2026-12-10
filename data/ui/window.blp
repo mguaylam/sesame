@@ -139,7 +139,105 @@ template $SesameWindow: Adw.ApplicationWindow {
                       }
                     }
 
-                    Adw.PreferencesGroup {
+                    Adw.PreferencesGroup openpgp_group {
+                      title: _("OpenPGP");
+
+                      Adw.ActionRow openpgp_user_row {
+                        use-markup: false;
+                        title: _("User PIN");
+                        activatable: true;
+
+                        [suffix]
+                        Image {
+                          icon-name: "go-next-symbolic";
+                          accessible-role: presentation;
+                        }
+
+                        styles [
+                          "property",
+                        ]
+                      }
+
+                      Adw.ActionRow openpgp_admin_row {
+                        use-markup: false;
+                        title: _("Admin PIN");
+                        activatable: true;
+
+                        [suffix]
+                        Image {
+                          icon-name: "go-next-symbolic";
+                          accessible-role: presentation;
+                        }
+
+                        styles [
+                          "property",
+                        ]
+                      }
+
+                      Adw.ActionRow openpgp_unblock_row {
+                        use-markup: false;
+                        title: _("Unblock the User PIN");
+                        subtitle: _("With the admin PIN");
+                        activatable: true;
+
+                        [suffix]
+                        Image {
+                          icon-name: "go-next-symbolic";
+                          accessible-role: presentation;
+                        }
+                      }
+                    }
+
+                    Adw.PreferencesGroup piv_group {
+                      title: _("PIV");
+
+                      Adw.ActionRow piv_pin_row {
+                        use-markup: false;
+                        title: _("PIN");
+                        activatable: true;
+
+                        [suffix]
+                        Image {
+                          icon-name: "go-next-symbolic";
+                          accessible-role: presentation;
+                        }
+
+                        styles [
+                          "property",
+                        ]
+                      }
+
+                      Adw.ActionRow piv_puk_row {
+                        use-markup: false;
+                        title: _("PUK");
+                        activatable: true;
+
+                        [suffix]
+                        Image {
+                          icon-name: "go-next-symbolic";
+                          accessible-role: presentation;
+                        }
+
+                        styles [
+                          "property",
+                        ]
+                      }
+
+                      Adw.ActionRow piv_unblock_row {
+                        use-markup: false;
+                        title: _("Unblock the PIN");
+                        subtitle: _("With the PUK");
+                        activatable: true;
+
+                        [suffix]
+                        Image {
+                          icon-name: "go-next-symbolic";
+                          accessible-role: presentation;
+                        }
+                      }
+                    }
+
+                    Adw.PreferencesGroup info_group {
                       title: _("Information");
 
                       Adw.ActionRow versions_row {

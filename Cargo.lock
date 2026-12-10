@@ -1078,6 +1078,8 @@ dependencies = [
  "libadwaita",
  "log",
  "sesame-ctap2",
+ "sesame-iso7816",
+ "zeroize",
 ]
 
 [[package]]
