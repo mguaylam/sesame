@@ -37,6 +37,10 @@ struct Device {
     /// listed. It then stays hidden: without the card it has nothing
     /// behind it.
     bridged: bool,
+    /// Whether reading it waits until the cards are read: an emulated key
+    /// may be a bridge to one of them, and reading it first would hold
+    /// the card up.
+    deferred: bool,
     row: adw::ActionRow,
     state: DeviceState,
 }
@@ -172,6 +176,9 @@ mod imp {
         /// Set while the switches are moved to match the card, so that
         /// this is not taken for a click.
         pub syncing: Cell<bool>,
+        /// Whether the first list of readers arrived: until then, a card
+        /// that an emulated key bridges may not be listed yet.
+        pub readers_known: Cell<bool>,
         /// An approved deletion waiting for the PIN.
         pub pending_deletion: RefCell<Option<Confirmed<Deletion>>>,
     }
@@ -508,6 +515,7 @@ impl SesameWindow {
     /// Follows cards in PC/SC readers as they come and go.
     fn update_readers(&self, readers: Vec<Reader>) {
         let imp = self.imp();
+        imp.readers_known.set(true);
         if imp.service_unavailable.replace(false) {
             imp.empty_page.set_title(&gettext("No Security Key"));
             imp.empty_page
@@ -555,6 +563,7 @@ impl SesameWindow {
                     exclusive: card.exclusive,
                     emulated: false,
                     bridged: false,
+                    deferred: false,
                     row: adw::ActionRow::new(),
                     state: DeviceState::Opening,
                 });
@@ -562,6 +571,7 @@ impl SesameWindow {
         }
         self.select_first();
         self.show_selected();
+        self.open_deferred();
     }
 
     /// Follows USB security keys as they come and go.
@@ -593,6 +603,7 @@ impl SesameWindow {
                 exclusive: false,
                 emulated: key.emulated,
                 bridged: false,
+                deferred: key.emulated,
                 row: adw::ActionRow::new(),
                 state: DeviceState::Opening,
             });
@@ -616,8 +627,42 @@ impl SesameWindow {
         row.add_prefix(&gtk::Image::from_icon_name(icon));
         imp.device_list.append(row);
         let device_id = device.device_id.clone();
+        let deferred = device.deferred;
         imp.devices.borrow_mut().push(device);
-        self.send(Request::Open(device_id));
+        self.hide_duplicates();
+        if !deferred {
+            self.send(Request::Open(device_id));
+        }
+        self.open_deferred();
+    }
+
+    /// Reads the emulated keys that were waiting, once the readers are
+    /// known and no card is being read.
+    fn open_deferred(&self) {
+        let imp = self.imp();
+        if !imp.readers_known.get() {
+            return;
+        }
+        let ready: Vec<DeviceId> = {
+            let mut devices = imp.devices.borrow_mut();
+            let card_opening = devices
+                .iter()
+                .any(|d| matches!(d.device_id, DeviceId::Pcsc(_)) && matches!(d.state, DeviceState::Opening));
+            if card_opening {
+                return;
+            }
+            devices
+                .iter_mut()
+                .filter(|d| d.deferred)
+                .map(|d| {
+                    d.deferred = false;
+                    d.device_id.clone()
+                })
+                .collect()
+        };
+        for device_id in ready {
+            self.send(Request::Open(device_id));
+        }
     }
 
     /// On a wide window, shows the first device rather than nothing.
@@ -639,6 +684,7 @@ impl SesameWindow {
         let device = imp.devices.borrow_mut().remove(index);
         imp.device_list.remove(&device.row);
         self.hide_duplicates();
+        self.open_deferred();
         self.send(Request::Close(device_id.clone()));
 
         if let Some(dialog) = self.pin_dialog_for(device_id) {
@@ -661,6 +707,8 @@ impl SesameWindow {
 
     fn service_unavailable(&self) {
         let imp = self.imp();
+        // Without pcscd there is no card to wait for.
+        imp.readers_known.set(true);
         imp.service_unavailable.set(true);
         // Only cards depend on pcscd; USB keys stay.
         let cards: Vec<_> = imp
@@ -678,6 +726,7 @@ impl SesameWindow {
             "Sésame cannot reach pcscd. Check that the pcscd service is installed and running.",
         )));
         self.show_selected();
+        self.open_deferred();
     }
 
     fn select_row(&self, row: Option<&gtk::ListBoxRow>) {
@@ -720,6 +769,7 @@ impl SesameWindow {
             });
         }
         self.hide_duplicates();
+        self.open_deferred();
         self.show_selected();
     }
 
