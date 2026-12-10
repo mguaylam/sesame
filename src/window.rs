@@ -33,6 +33,10 @@ struct Device {
     /// Whether this is a USB key that a program emulates, such as
     /// fido2-hid-bridge for a card.
     emulated: bool,
+    /// Whether this emulated key was found to be a card that is also
+    /// listed. It then stays hidden: without the card it has nothing
+    /// behind it.
+    bridged: bool,
     row: adw::ActionRow,
     state: DeviceState,
 }
@@ -550,6 +554,7 @@ impl SesameWindow {
                     atr: card.atr,
                     exclusive: card.exclusive,
                     emulated: false,
+                    bridged: false,
                     row: adw::ActionRow::new(),
                     state: DeviceState::Opening,
                 });
@@ -587,6 +592,7 @@ impl SesameWindow {
                 atr: Vec::new(),
                 exclusive: false,
                 emulated: key.emulated,
+                bridged: false,
                 row: adw::ActionRow::new(),
                 state: DeviceState::Opening,
             });
@@ -717,31 +723,33 @@ impl SesameWindow {
         self.show_selected();
     }
 
-    /// Hides a USB key that a bridge makes of a card that is listed too,
-    /// so that the card shows once, as itself. Until it is read, an
-    /// emulated key stays hidden while there is a card it could be.
+    /// Hides a USB key that a bridge makes of a card, so that the card
+    /// shows once, as itself. An emulated key shows only once it is read
+    /// and was never found to match a listed card; once it was, it stays
+    /// hidden, since without the card it has nothing behind it. Real USB
+    /// keys are never hidden.
     fn hide_duplicates(&self) {
         let imp = self.imp();
-        let devices = imp.devices.borrow();
-        let any_card = devices.iter().any(|d| matches!(d.device_id, DeviceId::Pcsc(_)));
-        let cards: Vec<&AuthenticatorInfo> = devices
+        let mut devices = imp.devices.borrow_mut();
+        let cards: Vec<AuthenticatorInfo> = devices
             .iter()
             .filter(|d| matches!(d.device_id, DeviceId::Pcsc(_)))
             .filter_map(|d| match &d.state {
-                DeviceState::Ready { info: Some(info), .. } => Some(&**info),
+                DeviceState::Ready { info: Some(info), .. } => Some((**info).clone()),
                 _ => None,
             })
             .collect();
         let mut hid_selected = false;
-        for device in devices.iter() {
-            let duplicate = device.emulated
-                && match &device.state {
-                    DeviceState::Opening => any_card,
-                    DeviceState::Ready { info: Some(info), .. } => cards.iter().any(|card| card.looks_like(info)),
-                    _ => false,
-                };
-            device.row.set_visible(!duplicate);
-            if duplicate && imp.selected.borrow().as_ref() == Some(&device.device_id) {
+        for device in devices.iter_mut().filter(|d| d.emulated) {
+            if let DeviceState::Ready { info: Some(info), .. } = &device.state
+                && cards.iter().any(|card| card.looks_like(info))
+            {
+                device.bridged = true;
+            }
+            let readable = matches!(device.state, DeviceState::Ready { info: Some(_), .. });
+            let hidden = device.bridged || !readable;
+            device.row.set_visible(!hidden);
+            if hidden && imp.selected.borrow().as_ref() == Some(&device.device_id) {
                 hid_selected = true;
             }
         }
