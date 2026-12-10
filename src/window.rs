@@ -30,6 +30,13 @@ struct Device {
     /// Whether another application held the card exclusively, as of the
     /// last reader event.
     exclusive: bool,
+    /// Whether this is a USB key that a program emulates, such as
+    /// fido2-hid-bridge for a card.
+    emulated: bool,
+    /// Whether this emulated key was found to be a card that is also
+    /// listed. It then stays hidden: without the card it has nothing
+    /// behind it.
+    bridged: bool,
     row: adw::ActionRow,
     state: DeviceState,
 }
@@ -546,6 +553,8 @@ impl SesameWindow {
                     title: format::device_title(card.contactless),
                     atr: card.atr,
                     exclusive: card.exclusive,
+                    emulated: false,
+                    bridged: false,
                     row: adw::ActionRow::new(),
                     state: DeviceState::Opening,
                 });
@@ -582,6 +591,8 @@ impl SesameWindow {
                 title,
                 atr: Vec::new(),
                 exclusive: false,
+                emulated: key.emulated,
+                bridged: false,
                 row: adw::ActionRow::new(),
                 state: DeviceState::Opening,
             });
@@ -613,7 +624,7 @@ impl SesameWindow {
     fn select_first(&self) {
         let imp = self.imp();
         if imp.device_list.selected_row().is_none() && !imp.split_view.is_collapsed() {
-            let first = imp.devices.borrow().first().map(|d| d.row.clone());
+            let first = imp.devices.borrow().iter().find(|d| d.row.is_visible()).map(|d| d.row.clone());
             if let Some(row) = first {
                 imp.device_list.select_row(Some(&row));
             }
@@ -627,6 +638,7 @@ impl SesameWindow {
         };
         let device = imp.devices.borrow_mut().remove(index);
         imp.device_list.remove(&device.row);
+        self.hide_duplicates();
         self.send(Request::Close(device_id.clone()));
 
         if let Some(dialog) = self.pin_dialog_for(device_id) {
@@ -707,7 +719,46 @@ impl SesameWindow {
                 DeviceState::Failed { message } => message.clone(),
             });
         }
+        self.hide_duplicates();
         self.show_selected();
+    }
+
+    /// Hides a USB key that a bridge makes of a card, so that the card
+    /// shows once, as itself. An emulated key shows only once it is read
+    /// and was never found to match a listed card; once it was, it stays
+    /// hidden, since without the card it has nothing behind it. Real USB
+    /// keys are never hidden.
+    fn hide_duplicates(&self) {
+        let imp = self.imp();
+        let mut devices = imp.devices.borrow_mut();
+        let cards: Vec<AuthenticatorInfo> = devices
+            .iter()
+            .filter(|d| matches!(d.device_id, DeviceId::Pcsc(_)))
+            .filter_map(|d| match &d.state {
+                DeviceState::Ready { info: Some(info), .. } => Some((**info).clone()),
+                _ => None,
+            })
+            .collect();
+        let mut hid_selected = false;
+        for device in devices.iter_mut().filter(|d| d.emulated) {
+            if let DeviceState::Ready { info: Some(info), .. } = &device.state
+                && cards.iter().any(|card| card.looks_like(info))
+            {
+                device.bridged = true;
+            }
+            let readable = matches!(device.state, DeviceState::Ready { info: Some(_), .. });
+            let hidden = device.bridged || !readable;
+            device.row.set_visible(!hidden);
+            if hidden && imp.selected.borrow().as_ref() == Some(&device.device_id) {
+                hid_selected = true;
+            }
+        }
+        drop(devices);
+        if hid_selected {
+            imp.device_list.unselect_all();
+            imp.selected.replace(None);
+            self.select_first();
+        }
     }
 
     /// Records what the FIDO applet reports after a PIN change.
@@ -719,6 +770,7 @@ impl SesameWindow {
             *info = Some(new_info);
             *retries = new_retries;
         }
+        self.hide_duplicates();
         self.show_selected();
     }
 

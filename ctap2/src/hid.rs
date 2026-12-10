@@ -24,6 +24,11 @@ pub struct HidDevice {
     pub vendor_id: u16,
     /// The USB product ID.
     pub product_id: u16,
+    /// Whether a program presents this device as USB through uhid, as
+    /// fido2-hid-bridge does for a card in a PC/SC reader, rather than a
+    /// USB device. Bluetooth keys, which also go through uhid, are not
+    /// emulated.
+    pub emulated: bool,
 }
 
 /// Lists the FIDO devices among the hidraw nodes.
@@ -48,7 +53,9 @@ pub fn devices() -> Vec<HidDevice> {
                 .find_map(|line| line.strip_prefix("HID_NAME="))
                 .unwrap_or_default()
                 .to_owned();
-            Some(HidDevice { path: Path::new("/dev").join(entry.file_name()), name, vendor_id, product_id })
+            let sysfs = fs::canonicalize(sys.join("device")).unwrap_or_default();
+            let emulated = is_emulated_usb(&sysfs, &uevent);
+            Some(HidDevice { path: Path::new("/dev").join(entry.file_name()), name, vendor_id, product_id, emulated })
         })
         .collect();
     devices.sort_by(|a, b| a.path.cmp(&b.path));
@@ -91,6 +98,14 @@ pub fn is_fido_descriptor(descriptor: &[u8]) -> bool {
 }
 
 /// Reads `HID_ID=bus:vendor:product` from a uevent file.
+/// Whether a HID device made through uhid claims to be on the USB bus
+/// (`HID_ID=0003:…`).
+fn is_emulated_usb(sysfs: &Path, uevent: &str) -> bool {
+    let through_uhid = sysfs.to_string_lossy().contains("/devices/virtual/misc/uhid/");
+    let usb_bus = uevent.lines().any(|line| line.starts_with("HID_ID=0003:"));
+    through_uhid && usb_bus
+}
+
 fn parse_hid_id(uevent: &str) -> Option<(u16, u16)> {
     let id = uevent.lines().find_map(|line| line.strip_prefix("HID_ID="))?;
     let mut parts = id.split(':').skip(1).map(|part| u32::from_str_radix(part, 16).ok());
@@ -287,6 +302,16 @@ fn map_io_error(error: io::Error) -> TransportError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_emulated_usb_from_usb_and_bluetooth() {
+        let uhid = Path::new("/sys/devices/virtual/misc/uhid/0003:9999:9999.001E");
+        let usb = Path::new("/sys/devices/pci0000:00/0000:00:14.0/usb3/3-2/3-2:1.0/0003:1050:0407.0007");
+        let ble = Path::new("/sys/devices/virtual/misc/uhid/0005:046D:B031.001C");
+        assert!(is_emulated_usb(uhid, "HID_ID=0003:00009999:00009999\n"));
+        assert!(!is_emulated_usb(usb, "HID_ID=0003:00001050:00000407\n"));
+        assert!(!is_emulated_usb(ble, "HID_ID=0005:0000046D:0000B031\n"));
+    }
 
     #[test]
     fn recognizes_fido_descriptors() {
