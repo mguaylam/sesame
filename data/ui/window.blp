@@ -63,6 +63,11 @@ template $SesameWindow: Adw.ApplicationWindow {
               [top]
               Adw.HeaderBar {}
 
+              [top]
+              Adw.Banner overview_banner {
+                title: _("Writing to the card. Do not remove it.");
+              }
+
               content: Stack overview_stack {
                 transition-type: crossfade;
 
@@ -104,6 +109,12 @@ template $SesameWindow: Adw.ApplicationWindow {
 
                       Adw.ActionRow pin_row {
                         title: _("PIN");
+
+                        [suffix]
+                        Image pin_row_arrow {
+                          icon-name: "go-next-symbolic";
+                          accessible-role: presentation;
+                        }
 
                         styles [
                           "property",
@@ -202,6 +213,11 @@ template $SesameWindow: Adw.ApplicationWindow {
             child: Adw.ToolbarView {
               [top]
               Adw.HeaderBar {}
+
+              [top]
+              Adw.Banner passkeys_banner {
+                title: _("Writing to the card. Do not remove it.");
+              }
 
               content: Stack passkeys_stack {
                 StackPage {

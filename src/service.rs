@@ -19,9 +19,11 @@ use std::time::Duration;
 
 use ctap2::pcsc::{Monitor, MonitorCanceller, PcscTransport, Reader};
 use ctap2::{
-    Authenticator, AuthenticatorInfo, Credential, CredentialsMetadata, Error, Permissions, Pin, PinRetries,
-    PinToken, RelyingParty, TransportError,
+    Authenticator, AuthenticatorInfo, Credential, CredentialId, CredentialsMetadata, Error, Permissions, Pin,
+    PinRetries, PinToken, RelyingParty, Status, TransportError,
 };
+
+use crate::confirm::{Confirmed, Deletion, PinChange};
 
 /// What the interface asks of the worker.
 pub enum Request {
@@ -33,6 +35,10 @@ pub enum Request {
     Unlock { reader: CString, pin: Pin },
     /// Drop the PIN token.
     Lock(CString),
+    /// Set or change the PIN.
+    ChangePin(Confirmed<PinChange>),
+    /// Delete a passkey, first exchanging `pin` for a new token if given.
+    Delete { deletion: Confirmed<Deletion>, pin: Option<Pin> },
     /// Disconnect, dropping the PIN token.
     Close(CString),
 }
@@ -49,6 +55,14 @@ pub enum Event {
     Retries { reader: CString, retries: PinRetries },
     /// The PIN was accepted and the passkeys were read.
     Unlocked { reader: CString, passkeys: Passkeys, retries: Option<PinRetries> },
+    /// The PIN was set or changed.
+    PinChanged { reader: CString, info: Box<AuthenticatorInfo>, retries: Option<PinRetries> },
+    /// A passkey was deleted.
+    Deleted { reader: CString, credential: CredentialId },
+    /// The key wants the PIN again before it deletes: the token was spent
+    /// by an earlier write, or the PIN given was refused (`error`). The
+    /// approved deletion comes back, to be sent again with a PIN.
+    DeleteNeedsPin { deletion: Confirmed<Deletion>, error: Option<Error>, retries: Option<PinRetries> },
     /// A request failed. `retries` is read again after any PIN failure.
     Failed { reader: CString, operation: Operation, error: Error, retries: Option<PinRetries> },
 }
@@ -59,6 +73,8 @@ pub enum Operation {
     Open,
     Retries,
     Unlock,
+    ChangePin,
+    Delete,
 }
 
 /// The passkeys on a card, by site.
@@ -225,6 +241,15 @@ impl Worker {
                 self.sessions.remove(&reader);
                 None
             }
+            Request::ChangePin(change) => {
+                let PinChange { reader, current, new } = change.into_inner();
+                let result = self.change_pin(&reader, current, new);
+                Some(match result {
+                    Ok((info, retries)) => Event::PinChanged { reader, info: Box::new(info), retries },
+                    Err(error) => self.failed(reader, Operation::ChangePin, error),
+                })
+            }
+            Request::Delete { deletion, pin } => Some(self.delete(deletion, pin)),
         }
     }
 
@@ -236,6 +261,61 @@ impl Worker {
         let retries = if info.supports_pin() { authenticator.pin_retries().ok() } else { None };
         self.sessions.insert(reader.clone(), Session { authenticator, token: None });
         Ok((info, retries))
+    }
+
+    fn change_pin(
+        &mut self,
+        reader: &CString,
+        current: Option<Pin>,
+        new: Pin,
+    ) -> Result<(AuthenticatorInfo, Option<PinRetries>), Error> {
+        let session = self.session(reader)?;
+        // Every token dies with the old PIN.
+        session.token = None;
+        let authenticator = &mut session.authenticator;
+        match &current {
+            Some(current) => authenticator.change_pin(current, &new)?,
+            None => authenticator.set_pin(&new)?,
+        }
+        drop((current, new));
+        let _ = authenticator.refresh_info();
+        let retries = authenticator.pin_retries().ok();
+        Ok((authenticator.info().clone(), retries))
+    }
+
+    fn delete(&mut self, deletion: Confirmed<Deletion>, pin: Option<Pin>) -> Event {
+        let reader = deletion.get().reader.clone();
+        let with_pin = pin.is_some();
+        let result = self.session(&reader).and_then(|session| {
+            if let Some(pin) = pin {
+                session.token = None;
+                let token = session.authenticator.pin_token(&pin, Permissions::CREDENTIAL_MANAGEMENT);
+                drop(pin);
+                session.token = Some(token?);
+            }
+            let token = session.token.as_ref().ok_or(Error::Status(Status::PinAuthInvalid))?;
+            // On success the token is kept: if the key spent it, the next
+            // write says so and the PIN is asked for again.
+            session.authenticator.delete_credential(token, &deletion.get().credential)
+        });
+        match result {
+            Ok(()) => Event::Deleted { reader, credential: deletion.into_inner().credential },
+            Err(error) => {
+                let refused_pin = with_pin
+                    && matches!(error.status(), Some(Status::PinInvalid | Status::PinBlocked | Status::PinAuthBlocked));
+                let spent_token = !with_pin && error.status() == Some(Status::PinAuthInvalid);
+                if refused_pin || spent_token {
+                    let session = self.sessions.get_mut(&reader);
+                    let retries = session.and_then(|s| {
+                        s.token = None;
+                        s.authenticator.pin_retries().ok()
+                    });
+                    Event::DeleteNeedsPin { deletion, error: refused_pin.then_some(error), retries }
+                } else {
+                    self.failed(reader, Operation::Delete, error)
+                }
+            }
+        }
     }
 
     fn session(&mut self, reader: &CString) -> Result<&mut Session, Error> {
@@ -273,7 +353,7 @@ impl Worker {
         // After a PIN failure, read the counter again: it is what the
         // interface must show before the next attempt.
         let retries = match (operation, error.status()) {
-            (Operation::Unlock, Some(_)) => {
+            (Operation::Unlock | Operation::ChangePin, Some(_)) => {
                 self.sessions.get_mut(&reader).and_then(|s| s.authenticator.pin_retries().ok())
             }
             _ => None,

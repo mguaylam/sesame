@@ -6,13 +6,15 @@ use std::rc::Rc;
 use adw::prelude::*;
 use adw::subclass::prelude::*;
 use ctap2::pcsc::Reader;
-use ctap2::{AuthenticatorInfo, PinRetries};
+use ctap2::{AuthenticatorInfo, CredentialId, PinRetries};
 use gtk::{gio, glib};
 
+use crate::change_pin_dialog::ChangePinDialog;
 use crate::config::APP_ID;
+use crate::confirm::{self, Confirmed, Deletion, PinChange, Question};
 use crate::format;
 use crate::i18n::gettext;
-use crate::pin_dialog::PinDialog;
+use crate::pin_dialog::{PinDialog, Purpose};
 use crate::service::{Event, Operation, Passkeys, Request, Service};
 
 /// A card in a reader, as the window knows it.
@@ -22,6 +24,13 @@ struct Device {
     contactless: bool,
     row: adw::ActionRow,
     state: DeviceState,
+}
+
+/// A passkey on screen, with what it takes to remove it.
+struct PasskeyRow {
+    credential: CredentialId,
+    row: adw::ActionRow,
+    group: adw::PreferencesGroup,
 }
 
 enum DeviceState {
@@ -59,6 +68,12 @@ mod imp {
         #[template_child]
         pub pin_row: TemplateChild<adw::ActionRow>,
         #[template_child]
+        pub pin_row_arrow: TemplateChild<gtk::Image>,
+        #[template_child]
+        pub overview_banner: TemplateChild<adw::Banner>,
+        #[template_child]
+        pub passkeys_banner: TemplateChild<adw::Banner>,
+        #[template_child]
         pub passkeys_group: TemplateChild<adw::PreferencesGroup>,
         #[template_child]
         pub passkeys_row: TemplateChild<adw::ActionRow>,
@@ -93,6 +108,14 @@ mod imp {
         /// The reader whose passkeys are on screen, if any.
         pub unlocked: RefCell<Option<CString>>,
         pub passkey_groups: RefCell<Vec<adw::PreferencesGroup>>,
+        pub(super) passkey_rows: RefCell<Vec<PasskeyRow>>,
+        /// Room left for passkeys, as last reported. Deleting only adds
+        /// room, so it stays a valid lower bound.
+        pub room: Cell<Option<u64>>,
+        /// The open set-or-change PIN dialog and its reader.
+        pub change_dialog: RefCell<Option<(CString, Rc<ChangePinDialog>)>>,
+        /// An approved deletion waiting for the PIN.
+        pub pending_deletion: RefCell<Option<Confirmed<Deletion>>>,
     }
 
     #[glib::object_subclass]
@@ -180,6 +203,11 @@ impl SesameWindow {
             self,
             move |_| window.ask_for_pin()
         ));
+        imp.pin_row.connect_activated(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| window.ask_for_new_pin()
+        ));
         imp.device_view.connect_popped(glib::clone!(
             #[weak(rename_to = window)]
             self,
@@ -222,6 +250,42 @@ impl SesameWindow {
                 if let Some(dialog) = self.pin_dialog_for(&reader) {
                     dialog.set_retries(Some(retries));
                 }
+                if let Some(dialog) = self.change_dialog_for(&reader) {
+                    dialog.set_retries(Some(retries));
+                }
+            }
+            Event::PinChanged { reader, info, retries } => {
+                self.set_writing(false);
+                let was_set = matches!(
+                    self.imp().devices.borrow().iter().find(|d| d.reader == reader).map(|d| &d.state),
+                    Some(DeviceState::Ready { info, .. }) if info.pin_is_set()
+                );
+                if let Some(dialog) = self.change_dialog_for(&reader) {
+                    dialog.close();
+                }
+                self.set_state(&reader, DeviceState::Ready { info, retries });
+                self.toast(&if was_set { gettext("PIN changed") } else { gettext("PIN set") });
+            }
+            Event::Deleted { reader, credential } => {
+                self.set_writing(false);
+                if let Some(dialog) = self.pin_dialog_for(&reader) {
+                    dialog.close();
+                }
+                self.remove_passkey(&credential);
+                self.toast(&gettext("Passkey deleted"));
+            }
+            Event::DeleteNeedsPin { deletion, error, retries } => {
+                self.set_writing(false);
+                let reader = deletion.get().reader.clone();
+                if retries.is_some() {
+                    self.set_retries(&reader, retries);
+                }
+                self.imp().pending_deletion.replace(Some(deletion));
+                match (self.pin_dialog_for(&reader), error) {
+                    (Some(dialog), Some(error)) => dialog.fail(&format::error(&error), retries),
+                    (Some(dialog), None) => dialog.set_retries(retries),
+                    (None, _) => self.ask_for_pin_to_delete(&reader, retries),
+                }
             }
             Event::Unlocked { reader, passkeys, retries } => {
                 if retries.is_some() {
@@ -236,10 +300,29 @@ impl SesameWindow {
                 }
                 match operation {
                     Operation::Open => self.set_state(&reader, DeviceState::Failed { message }),
-                    Operation::Retries | Operation::Unlock => match self.pin_dialog_for(&reader) {
-                        Some(dialog) => dialog.fail(&message, retries),
-                        None => self.toast(&message),
-                    },
+                    Operation::ChangePin => {
+                        self.set_writing(false);
+                        match self.change_dialog_for(&reader) {
+                            Some(dialog) => dialog.fail(&message, retries),
+                            None => self.toast(&message),
+                        }
+                    }
+                    Operation::Delete => {
+                        self.set_writing(false);
+                        if let Some(dialog) = self.pin_dialog_for(&reader) {
+                            dialog.close();
+                        }
+                        self.toast(&message);
+                    }
+                    Operation::Retries | Operation::Unlock => {
+                        if let Some(dialog) = self.change_dialog_for(&reader) {
+                            dialog.fail(&message, retries);
+                        } else if let Some(dialog) = self.pin_dialog_for(&reader) {
+                            dialog.fail(&message, retries);
+                        } else {
+                            self.toast(&message);
+                        }
+                    }
                 }
             }
         }
@@ -313,6 +396,9 @@ impl SesameWindow {
         self.send(Request::Close(reader.clone()));
 
         if let Some(dialog) = self.pin_dialog_for(reader) {
+            dialog.close();
+        }
+        if let Some(dialog) = self.change_dialog_for(reader) {
             dialog.close();
         }
         if imp.unlocked.borrow().as_ref() == Some(reader) {
@@ -411,6 +497,10 @@ impl SesameWindow {
         let imp = self.imp();
         imp.pin_group.set_visible(info.supports_pin());
         imp.pin_row.set_subtitle(&format::pin_state(info, retries));
+        // A first PIN can always be set; changing needs a usable PIN.
+        let can_edit = !info.pin_is_set() || format::pin_usable(info, retries);
+        imp.pin_row.set_activatable(can_edit);
+        imp.pin_row_arrow.set_visible(can_edit);
 
         imp.passkeys_group.set_visible(info.supports_credential_management());
         let usable = format::pin_usable(info, retries);
@@ -448,7 +538,7 @@ impl SesameWindow {
     fn ask_for_pin(&self) {
         let imp = self.imp();
         let Some(reader) = imp.selected.borrow().clone() else { return };
-        let dialog = PinDialog::new(glib::clone!(
+        let dialog = PinDialog::new(Purpose::Unlock, glib::clone!(
             #[weak(rename_to = window)]
             self,
             #[strong]
@@ -476,24 +566,18 @@ impl SesameWindow {
         };
         dialog.close();
 
-        for group in imp.passkey_groups.take() {
-            imp.passkeys_page.remove(&group);
-        }
-        let total: usize = passkeys.sites.iter().map(|(_, c)| c.len()).sum();
-        let mut summary = format::plural("{} passkey", "{} passkeys", total as u64);
-        if let Some(metadata) = passkeys.metadata {
-            summary = format!("{summary} · {}", format::room(metadata.remaining).to_lowercase());
-        }
-        imp.passkeys_page.set_description(&summary);
+        self.clear_passkeys();
+        imp.room.set(passkeys.metadata.map(|m| m.remaining));
 
         let mut groups = Vec::new();
+        let mut rows = Vec::new();
         for (party, credentials) in passkeys.sites {
-            let title = party
+            let site = party
                 .id
                 .clone()
                 .or_else(|| party.name.clone())
                 .unwrap_or_else(|| gettext("Unknown Site"));
-            let group = adw::PreferencesGroup::builder().title(&title).build();
+            let group = adw::PreferencesGroup::builder().title(&site).build();
             if let Some(name) = party.name.filter(|name| Some(name) != party.id.as_ref()) {
                 group.set_description(Some(&glib::markup_escape_text(&name)));
             }
@@ -501,44 +585,243 @@ impl SesameWindow {
                 let user = credential.user;
                 let display = user.display_name.filter(|n| !n.is_empty());
                 let name = user.name.filter(|n| !n.is_empty());
-                let row = adw::ActionRow::builder()
-                    .use_markup(false)
-                    .title(
-                        display
-                            .clone()
-                            .or_else(|| name.clone())
-                            .unwrap_or_else(|| gettext("Unnamed Account")),
-                    )
-                    .build();
+                let account = display
+                    .clone()
+                    .or_else(|| name.clone())
+                    .unwrap_or_else(|| gettext("Unnamed Account"));
+                let row = adw::ActionRow::builder().use_markup(false).title(&account).build();
                 if display.is_some()
                     && let Some(name) = name.filter(|n| Some(n) != display.as_ref())
                 {
                     row.set_subtitle(&name);
                 }
                 row.add_prefix(&gtk::Image::from_icon_name("avatar-default-symbolic"));
+
+                let delete = gtk::Button::builder()
+                    .icon_name("user-trash-symbolic")
+                    .tooltip_text(gettext("Delete Passkey"))
+                    .valign(gtk::Align::Center)
+                    .css_classes(["flat"])
+                    .build();
+                let id = credential.id;
+                delete.connect_clicked(glib::clone!(
+                    #[weak(rename_to = window)]
+                    self,
+                    #[strong]
+                    reader,
+                    #[strong]
+                    id,
+                    #[strong]
+                    site,
+                    #[strong]
+                    account,
+                    move |_| window.confirm_deletion(&reader, &id, &site, &account)
+                ));
+                row.add_suffix(&delete);
                 group.add(&row);
+                rows.push(PasskeyRow { credential: id, row, group: group.clone() });
             }
             imp.passkeys_page.add(&group);
             groups.push(group);
         }
         imp.passkey_groups.replace(groups);
-        imp.passkeys_stack
-            .set_visible_child_name(if total == 0 { "empty" } else { "list" });
+        imp.passkey_rows.replace(rows);
+        self.update_passkeys_summary();
         imp.unlocked.replace(Some(reader));
         if imp.device_view.visible_page().as_ref() != Some(&*imp.passkeys_nav_page) {
             imp.device_view.push_by_tag("passkeys");
         }
     }
 
-    /// Hides the passkeys and drops the PIN token.
-    fn lock(&self) {
+    fn update_passkeys_summary(&self) {
         let imp = self.imp();
+        let total = imp.passkey_rows.borrow().len();
+        let mut summary = format::plural("{} passkey", "{} passkeys", total as u64);
+        if let Some(room) = imp.room.get() {
+            summary = format!("{summary} · {}", format::room(room).to_lowercase());
+        }
+        imp.passkeys_page.set_description(&summary);
+        imp.passkeys_stack
+            .set_visible_child_name(if total == 0 { "empty" } else { "list" });
+    }
+
+    fn clear_passkeys(&self) {
+        let imp = self.imp();
+        imp.passkey_rows.take();
         for group in imp.passkey_groups.take() {
             imp.passkeys_page.remove(&group);
         }
+    }
+
+    /// Hides the passkeys and drops the PIN token.
+    fn lock(&self) {
+        let imp = self.imp();
+        self.clear_passkeys();
+        imp.pending_deletion.take();
         if let Some(reader) = imp.unlocked.take() {
             self.send(Request::Lock(reader));
         }
+    }
+
+    /// Asks whether to delete a passkey, and sends the deletion if so.
+    fn confirm_deletion(&self, reader: &CString, credential: &CredentialId, site: &str, account: &str) {
+        let question = Question {
+            heading: gettext("Delete Passkey?"),
+            body: gettext(
+                "The passkey of “{account}” for {site} will be erased from the security key. \
+                 You will no longer be able to sign in to {site} with it.",
+            )
+            .replace("{account}", account)
+            .replace("{site}", site),
+            action: gettext("_Delete"),
+            destructive: true,
+        };
+        let deletion = Deletion { reader: reader.clone(), credential: credential.clone() };
+        confirm::ask(
+            self,
+            question,
+            deletion,
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |deletion| {
+                    window.set_writing(true);
+                    window.send(Request::Delete { deletion, pin: None });
+                }
+            ),
+        );
+    }
+
+    /// Asks for the PIN to finish an approved deletion.
+    fn ask_for_pin_to_delete(&self, reader: &CString, retries: Option<PinRetries>) {
+        let imp = self.imp();
+        let dialog = PinDialog::new(
+            Purpose::Delete,
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |pin| {
+                    let Some(deletion) = window.imp().pending_deletion.take() else { return };
+                    window.set_writing(true);
+                    window.send(Request::Delete { deletion, pin: Some(pin) });
+                }
+            ),
+        );
+        dialog.connect_closed(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move || {
+                let imp = window.imp();
+                imp.pin_dialog.take();
+                // Closing the dialog abandons the deletion.
+                imp.pending_deletion.take();
+            }
+        ));
+        dialog.set_retries(retries);
+        imp.pin_dialog.replace(Some((reader.clone(), dialog.clone())));
+        dialog.present(self);
+    }
+
+    fn remove_passkey(&self, credential: &CredentialId) {
+        let imp = self.imp();
+        let removed = {
+            let mut rows = imp.passkey_rows.borrow_mut();
+            rows.iter()
+                .position(|r| r.credential == *credential)
+                .map(|index| rows.remove(index))
+        };
+        let Some(removed) = removed else { return };
+        removed.group.remove(&removed.row);
+        let group_empty = !imp.passkey_rows.borrow().iter().any(|r| r.group == removed.group);
+        if group_empty {
+            imp.passkeys_page.remove(&removed.group);
+            imp.passkey_groups.borrow_mut().retain(|g| *g != removed.group);
+        }
+        self.update_passkeys_summary();
+    }
+
+    fn change_dialog_for(&self, reader: &CString) -> Option<Rc<ChangePinDialog>> {
+        match &*self.imp().change_dialog.borrow() {
+            Some((r, dialog)) if r == reader => Some(dialog.clone()),
+            _ => None,
+        }
+    }
+
+    /// Opens the dialog that sets or changes the PIN of the selected card.
+    fn ask_for_new_pin(&self) {
+        let imp = self.imp();
+        let Some(reader) = imp.selected.borrow().clone() else { return };
+        let (changing, min_length) = match imp.devices.borrow().iter().find(|d| d.reader == reader) {
+            Some(Device { state: DeviceState::Ready { info, .. }, .. }) => (info.pin_is_set(), info.min_pin_length()),
+            _ => return,
+        };
+        let dialog = ChangePinDialog::new(
+            changing,
+            min_length,
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                #[strong]
+                reader,
+                move |current, new| window.confirm_pin_change(PinChange { reader: reader.clone(), current, new })
+            ),
+        );
+        dialog.connect_closed(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move || {
+                window.imp().change_dialog.take();
+            }
+        ));
+        imp.change_dialog.replace(Some((reader.clone(), dialog.clone())));
+        dialog.present(self);
+        if changing {
+            self.send(Request::Retries(reader));
+        }
+    }
+
+    fn confirm_pin_change(&self, change: PinChange) {
+        let question = if change.current.is_some() {
+            Question {
+                heading: gettext("Change the PIN?"),
+                body: gettext(
+                    "From now on, the security key will only accept the new PIN. \
+                     Keep the card in the reader until it is done.",
+                ),
+                action: gettext("_Change PIN"),
+                destructive: false,
+            }
+        } else {
+            Question {
+                heading: gettext("Set the PIN?"),
+                body: gettext(
+                    "Sites will ask for this PIN when you use the security key. \
+                     Keep the card in the reader until it is done.",
+                ),
+                action: gettext("_Set PIN"),
+                destructive: false,
+            }
+        };
+        // The alert stacks on top of the PIN dialog.
+        let on_confirm = glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |change: Confirmed<PinChange>| {
+                if let Some(dialog) = window.change_dialog_for(&change.get().reader) {
+                    dialog.set_busy();
+                }
+                window.set_writing(true);
+                window.send(Request::ChangePin(change));
+            }
+        );
+        confirm::ask(self, question, change, on_confirm);
+    }
+
+    /// Shows or hides the banner that asks to keep the card in place.
+    fn set_writing(&self, writing: bool) {
+        let imp = self.imp();
+        imp.overview_banner.set_revealed(writing);
+        imp.passkeys_banner.set_revealed(writing);
     }
 
     fn toast(&self, message: &str) {

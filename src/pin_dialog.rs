@@ -10,7 +10,15 @@ use gtk::glib;
 
 use crate::i18n::{gettext, ngettext};
 
-/// The dialog that unlocks the passkeys of a card.
+/// What the dialog is for.
+pub enum Purpose {
+    /// Show the passkeys.
+    Unlock,
+    /// Delete a passkey the user already approved deleting.
+    Delete,
+}
+
+/// The dialog that asks for the PIN of a card.
 ///
 /// It sends nothing by itself: it hands the PIN to `on_submit`, once per
 /// click, and waits for [`PinDialog::fail`] or [`PinDialog::close`].
@@ -24,13 +32,28 @@ pub struct PinDialog {
 }
 
 impl PinDialog {
-    pub fn new(on_submit: impl Fn(Pin) + 'static) -> Rc<Self> {
+    pub fn new(purpose: Purpose, on_submit: impl Fn(Pin) + 'static) -> Rc<Self> {
+        let (title, description, action) = match purpose {
+            Purpose::Unlock => (
+                gettext("Unlock Passkeys"),
+                gettext("Enter the PIN of this security key to show its passkeys."),
+                gettext("_Unlock"),
+            ),
+            Purpose::Delete => (
+                gettext("PIN Required"),
+                gettext("The security key asks for its PIN again before it deletes this passkey."),
+                gettext("_Delete"),
+            ),
+        };
         let cancel = gtk::Button::with_mnemonic(&gettext("_Cancel"));
         let unlock = gtk::Button::builder()
-            .label(gettext("_Unlock"))
+            .label(action)
             .use_underline(true)
             .sensitive(false)
-            .css_classes(["suggested-action"])
+            .css_classes([match purpose {
+                Purpose::Unlock => "suggested-action",
+                Purpose::Delete => "destructive-action",
+            }])
             .build();
         let spinner = adw::Spinner::builder().visible(false).build();
         let header = adw::HeaderBar::builder()
@@ -42,7 +65,7 @@ impl PinDialog {
         header.pack_end(&spinner);
 
         let description = gtk::Label::builder()
-            .label(gettext("Enter the PIN of this security key to show its passkeys."))
+            .label(description)
             .wrap(true)
             .justify(gtk::Justification::Center)
             .build();
@@ -85,7 +108,7 @@ impl PinDialog {
         toolbar.set_content(Some(&content));
 
         let dialog = adw::Dialog::builder()
-            .title(gettext("Unlock Passkeys"))
+            .title(title)
             .content_width(420)
             .child(&toolbar)
             .default_widget(&unlock)
