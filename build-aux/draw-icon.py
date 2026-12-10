@@ -63,9 +63,17 @@ lines = [((cx0, my), (cx1, my)), ((mx, cy0), (mx, cy1)),
          ((cx0, cy1 - 3.5), (cx0 + 4.5, cy1 - 3.5)), ((cx1 - 4.5, cy1 - 3.5), (cx1, cy1 - 3.5))]
 contacts = ' '.join(path([project(*Rt, *a), project(*Rt, *b)], close=False) for a, b in lines)
 
-# The knob on the left leaf.
-kx, ky = project(*L, 59, 76)
-kf = D / (D + 29 * math.sin(ANGLE))
+# The lock on the left leaf: a plate with rounded ends and a keyhole.
+def on_left(points):
+    return [project(*L, x, y) for x, y in points]
+
+def circle(cx, cy, r, start=0, end=360, steps=24):
+    return [(cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a)))
+            for a in (start + (end - start) * i / steps for i in range(steps + 1))]
+
+px, top, bottom, half = 56.5, 70.5, 81.5, 2.6
+plate = on_left(circle(px, top, half, 180, 360) + circle(px, bottom, half, 0, 180))
+keyhole = on_left(circle(px, 75, 1.25, 120, 420) + [(px + .9, 78.6), (px - .9, 78.6)])
 
 print(f'''<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
   <defs>
@@ -103,6 +111,9 @@ print(f'''<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewB
       <stop offset="0" stop-color="#f9f06b"/>
       <stop offset="1" stop-color="#e5a50a"/>
     </linearGradient>
+    <clipPath id="doorway">
+      <path d="M30 112V58a34 34 0 0 1 68 0v54z"/>
+    </clipPath>
     <clipPath id="frame">
       <path d="M18 112V58a46 46 0 0 1 92 0v54z"/>
     </clipPath>
@@ -116,14 +127,18 @@ print(f'''<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewB
   <path d="M33.2 43.6l-11-5M94.8 43.6l11-5M42.1 32l-7.6-9.2M85.9 32l7.6-9.2" stroke="#b5835a" stroke-opacity=".55" stroke-width="2.4"/>
   <path d="M30 112V58a34 34 0 0 1 68 0v54z" fill="url(#glow)"/>
   <path d="{path([(30, 112), free_l, free_r, (98, 112)])}" fill="url(#floor)"/>
+  <!-- The frame is in front of the doors, and hides what they show past it. -->
+  <g clip-path="url(#doorway)">
   <path d="{path(left)}" fill="url(#door)"/>
   <path d="{path(left)}" fill="url(#shade-left)"/>
   <path d="{path(panel(*L))}" fill="none" stroke="#1a5fb4" stroke-opacity=".6" stroke-width="1.8" stroke-linejoin="round"/>
-  <ellipse cx="{kx:.2f}" cy="{ky:.2f}" rx="{2.6 * kf * math.cos(ANGLE) + .6:.2f}" ry="{2.6 * kf:.2f}" fill="url(#gold)"/>
+  <path d="{path(plate)}" fill="url(#gold)"/>
+  <path d="{path(keyhole)}" fill="#865e3c"/>
   <path d="{path(right)}" fill="url(#door)"/>
   <path d="{path(right)}" fill="url(#shade-right)"/>
   <path d="{path(panel(*Rt))}" fill="none" stroke="#1a5fb4" stroke-opacity=".6" stroke-width="1.8" stroke-linejoin="round"/>
   <path d="{path(chip)}" fill="url(#gold)"/>
   <path d="{contacts}" stroke="#c88800" stroke-width=".9" fill="none"/>
+  </g>
   <path d="M30 112V58a34 34 0 0 1 68 0v54" fill="none" stroke="#865e3c" stroke-opacity=".5" stroke-width="2"/>
 </svg>''')
