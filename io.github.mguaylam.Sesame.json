@@ -1,0 +1,80 @@
+{
+    "id": "io.github.mguaylam.Sesame",
+    "runtime": "org.gnome.Platform",
+    "runtime-version": "51",
+    "sdk": "org.gnome.Sdk",
+    "sdk-extensions": [
+        "org.freedesktop.Sdk.Extension.rust-stable"
+    ],
+    "command": "sesame",
+    "finish-args": [
+        "--share=ipc",
+        "--socket=fallback-x11",
+        "--socket=wayland",
+        "--device=dri",
+        "--socket=pcsc"
+    ],
+    "build-options": {
+        "append-path": "/usr/lib/sdk/rust-stable/bin",
+        "env": {
+            "CARGO_NET_OFFLINE": "true"
+        }
+    },
+    "cleanup": [
+        "/include",
+        "/lib/pkgconfig",
+        "/share/doc",
+        "/share/man"
+    ],
+    "modules": [
+        {
+            "name": "pcsc-lite",
+            "buildsystem": "meson",
+            "config-opts": [
+                "-Dlibsystemd=false",
+                "-Dlibudev=false",
+                "-Dpolkit=false",
+                "-Dusb=false",
+                "-Dserial=false"
+            ],
+            "cleanup": [
+                "/bin",
+                "/sbin",
+                "/lib/libpcscspy*",
+                "/lib/libpcsclite_fake*",
+                "/lib/systemd",
+                "/share/metainfo/fr.apdu.pcsclite.metainfo.xml"
+            ],
+            "sources": [
+                {
+                    "type": "archive",
+                    "url": "https://pcsclite.apdu.fr/files/pcsc-lite-2.5.2.tar.xz",
+                    "sha256": "60a08942d8c00a1d86a3bf4c64eddbf7a5569c7c54f6904e3f07801bb5316acd"
+                }
+            ]
+        },
+        {
+            "name": "sesame",
+            "buildsystem": "meson",
+            "config-opts": [
+                "--buildtype=release"
+            ],
+            "sources": [
+                {
+                    "type": "dir",
+                    "path": ".",
+                    "skip": [
+                        ".git",
+                        ".flatpak",
+                        ".flatpak-builder",
+                        "_build",
+                        "_flatpak",
+                        "repo",
+                        "target"
+                    ]
+                }
+            ],
+            "run-tests": true
+        }
+    ]
+}
