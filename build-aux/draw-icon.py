@@ -74,9 +74,9 @@ print(f'''<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewB
       <stop offset="1" stop-color="#cdab8f"/>
     </linearGradient>
     <linearGradient id="lip" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#865e3c"/>
-      <stop offset=".5" stop-color="#a47552"/>
-      <stop offset="1" stop-color="#865e3c"/>
+      <stop offset="0" stop-color="#986a44"/>
+      <stop offset=".5" stop-color="#b5835a"/>
+      <stop offset="1" stop-color="#986a44"/>
     </linearGradient>
     <radialGradient id="glow" cx="64" cy="78" r="44" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#fffbe0"/>
@@ -95,13 +95,13 @@ print(f'''<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewB
       <stop offset="0" stop-color="#000" stop-opacity="0"/>
       <stop offset="1" stop-color="#000" stop-opacity=".1"/>
     </linearGradient>
+    <linearGradient id="floor" x1="0" y1="{HORIZON + (BOTTOM - HORIZON) * D / (D + R * math.sin(ANGLE)):.1f}" x2="0" y2="{BOTTOM}" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f6d32d"/>
+      <stop offset="1" stop-color="#f9f06b"/>
+    </linearGradient>
     <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#f9f06b"/>
       <stop offset="1" stop-color="#e5a50a"/>
-    </linearGradient>
-    <linearGradient id="spill" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#f9f06b"/>
-      <stop offset="1" stop-color="#f6d32d" stop-opacity=".6"/>
     </linearGradient>
     <clipPath id="frame">
       <path d="M18 112V58a46 46 0 0 1 92 0v54z"/>
@@ -115,7 +115,7 @@ print(f'''<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewB
   </g>
   <path d="M33.2 43.6l-11-5M94.8 43.6l11-5M42.1 32l-7.6-9.2M85.9 32l7.6-9.2" stroke="#b5835a" stroke-opacity=".55" stroke-width="2.4"/>
   <path d="M30 112V58a34 34 0 0 1 68 0v54z" fill="url(#glow)"/>
-  <path d="{path([(30, 112), free_l, free_r, (98, 112)])}" fill="#f9f06b"/>
+  <path d="{path([(30, 112), free_l, free_r, (98, 112)])}" fill="url(#floor)"/>
   <path d="{path(left)}" fill="url(#door)"/>
   <path d="{path(left)}" fill="url(#shade-left)"/>
   <path d="{path(panel(*L))}" fill="none" stroke="#1a5fb4" stroke-opacity=".6" stroke-width="1.8" stroke-linejoin="round"/>
@@ -125,6 +125,5 @@ print(f'''<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewB
   <path d="{path(panel(*Rt))}" fill="none" stroke="#1a5fb4" stroke-opacity=".6" stroke-width="1.8" stroke-linejoin="round"/>
   <path d="{path(chip)}" fill="url(#gold)"/>
   <path d="{contacts}" stroke="#c88800" stroke-width=".9" fill="none"/>
-  <path d="M50 112h28l14 6H36z" fill="url(#spill)"/>
   <path d="M30 112V58a34 34 0 0 1 68 0v54" fill="none" stroke="#865e3c" stroke-opacity=".5" stroke-width="2"/>
 </svg>''')
