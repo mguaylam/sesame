@@ -168,6 +168,13 @@ impl SesameWindow {
             self,
             move |_, row| window.select_row(row)
         ));
+        // A click on the row that is already selected selects nothing new,
+        // but must still open the card on a narrow window.
+        imp.device_list.connect_row_activated(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_, row| window.select_row(Some(row))
+        ));
         imp.passkeys_row.connect_activated(glib::clone!(
             #[weak(rename_to = window)]
             self,
@@ -272,6 +279,7 @@ impl SesameWindow {
                 .title(format::device_title(card.contactless))
                 .subtitle(gettext("Reading…"))
                 .use_markup(false)
+                .activatable(true)
                 .build();
             row.add_prefix(&gtk::Image::from_icon_name("smartcard-symbolic"));
             imp.device_list.append(&row);
