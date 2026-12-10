@@ -40,6 +40,16 @@ pub(crate) fn map(entries: Vec<(i64, Value)>) -> Value {
     Value::Map(entries.into_iter().map(|(k, v)| (int(k), v)).collect())
 }
 
+/// A map with text keys. The keys must be given in canonical order:
+/// shorter keys first, then bytewise.
+pub(crate) fn text_map(entries: Vec<(&str, Value)>) -> Value {
+    debug_assert!(
+        entries.windows(2).all(|w| (w[0].0.len(), w[0].0) < (w[1].0.len(), w[1].0)),
+        "map keys out of canonical order"
+    );
+    Value::Map(entries.into_iter().map(|(k, v)| (Value::Text(k.to_owned()), v)).collect())
+}
+
 /// CTAP2 canonical order of integer keys: by encoded length, then bytewise.
 /// For the small keys CTAP uses this is 0, 1, …, 23, then -1, -2, …, -24.
 fn canonical_less(a: i64, b: i64) -> bool {

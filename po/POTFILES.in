@@ -3,6 +3,8 @@ data/io.github.mguaylam.Sesame.gschema.xml
 data/io.github.mguaylam.Sesame.metainfo.xml.in
 data/ui/window.blp
 src/application.rs
+src/change_pin_dialog.rs
+src/confirm.rs
 src/format.rs
 src/pin_dialog.rs
 src/window.rs

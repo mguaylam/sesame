@@ -63,6 +63,11 @@ template $SesameWindow: Adw.ApplicationWindow {
               [top]
               Adw.HeaderBar {}
 
+              [top]
+              Adw.Banner overview_banner {
+                title: _("Writing to the card. Do not remove it.");
+              }
+
               content: Stack overview_stack {
                 transition-type: crossfade;
 
@@ -103,7 +108,14 @@ template $SesameWindow: Adw.ApplicationWindow {
                       title: _("PIN");
 
                       Adw.ActionRow pin_row {
+                        use-markup: false;
                         title: _("PIN");
+
+                        [suffix]
+                        Image pin_row_arrow {
+                          icon-name: "go-next-symbolic";
+                          accessible-role: presentation;
+                        }
 
                         styles [
                           "property",
@@ -115,6 +127,7 @@ template $SesameWindow: Adw.ApplicationWindow {
                       title: _("Passkeys");
 
                       Adw.ActionRow passkeys_row {
+                        use-markup: false;
                         title: _("Passkeys");
                         activatable: true;
 
@@ -130,6 +143,7 @@ template $SesameWindow: Adw.ApplicationWindow {
                       title: _("Information");
 
                       Adw.ActionRow versions_row {
+                        use-markup: false;
                         title: _("Protocols");
                         subtitle-selectable: true;
 
@@ -139,6 +153,7 @@ template $SesameWindow: Adw.ApplicationWindow {
                       }
 
                       Adw.ActionRow storage_row {
+                        use-markup: false;
                         title: _("Room for Passkeys");
 
                         styles [
@@ -147,6 +162,7 @@ template $SesameWindow: Adw.ApplicationWindow {
                       }
 
                       Adw.ActionRow algorithms_row {
+                        use-markup: false;
                         title: _("Algorithms");
 
                         styles [
@@ -155,6 +171,7 @@ template $SesameWindow: Adw.ApplicationWindow {
                       }
 
                       Adw.ActionRow extensions_row {
+                        use-markup: false;
                         title: _("Extensions");
                         subtitle-selectable: true;
 
@@ -164,6 +181,7 @@ template $SesameWindow: Adw.ApplicationWindow {
                       }
 
                       Adw.ActionRow aaguid_row {
+                        use-markup: false;
                         title: _("AAGUID");
                         subtitle-selectable: true;
 
@@ -173,6 +191,7 @@ template $SesameWindow: Adw.ApplicationWindow {
                       }
 
                       Adw.ActionRow firmware_row {
+                        use-markup: false;
                         title: _("Firmware");
 
                         styles [
@@ -181,6 +200,7 @@ template $SesameWindow: Adw.ApplicationWindow {
                       }
 
                       Adw.ActionRow reader_row {
+                        use-markup: false;
                         title: _("Reader");
                         subtitle-selectable: true;
 
@@ -202,6 +222,11 @@ template $SesameWindow: Adw.ApplicationWindow {
             child: Adw.ToolbarView {
               [top]
               Adw.HeaderBar {}
+
+              [top]
+              Adw.Banner passkeys_banner {
+                title: _("Writing to the card. Do not remove it.");
+              }
 
               content: Stack passkeys_stack {
                 StackPage {

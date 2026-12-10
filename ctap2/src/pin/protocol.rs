@@ -33,7 +33,6 @@ pub(crate) struct SharedSecret {
 }
 
 impl SharedSecret {
-    #[cfg_attr(not(test), expect(dead_code, reason = "first used by setPIN and changePIN"))]
     fn hmac_key(&self) -> &[u8] {
         &self.bytes[..32]
     }
@@ -94,7 +93,6 @@ impl SharedSecret {
     }
 
     /// Computes the MAC of `message` with the shared secret's HMAC key.
-    #[cfg_attr(not(test), expect(dead_code, reason = "first used by setPIN and changePIN"))]
     pub(crate) fn authenticate(&self, message: &[u8]) -> Vec<u8> {
         self.protocol.authenticate(self.hmac_key(), message)
     }

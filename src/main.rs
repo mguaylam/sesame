@@ -17,7 +17,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod application;
+mod change_pin_dialog;
 mod config;
+mod confirm;
 mod format;
 mod i18n;
 mod pin_dialog;

@@ -23,7 +23,7 @@ pub(crate) struct FakeCredential {
 }
 
 pub(crate) struct FakeAuthenticator {
-    pub pin: Option<&'static str>,
+    pub pin: Option<String>,
     pub retries: u64,
     pub protocols: Vec<u64>,
     pub token_with_permissions: bool,
@@ -44,6 +44,8 @@ const ERR_PIN_BLOCKED: u8 = 0x32;
 const ERR_PIN_AUTH_INVALID: u8 = 0x33;
 const ERR_PIN_AUTH_BLOCKED: u8 = 0x34;
 const ERR_PIN_NOT_SET: u8 = 0x35;
+const ERR_PIN_REQUIRED: u8 = 0x36;
+const ERR_PIN_POLICY_VIOLATION: u8 = 0x37;
 const ERR_UNAUTHORIZED_PERMISSION: u8 = 0x40;
 
 fn text(s: &str) -> Value {
@@ -53,7 +55,7 @@ fn text(s: &str) -> Value {
 impl FakeAuthenticator {
     pub(crate) fn new() -> Self {
         Self {
-            pin: Some("1234"),
+            pin: Some("1234".to_owned()),
             retries: 8,
             protocols: vec![2, 1],
             token_with_permissions: true,
@@ -124,34 +126,37 @@ impl FakeAuthenticator {
         match subcommand {
             0x01 => Ok(cbor::map(vec![(0x03, cbor::int(self.retries as i64))])),
             0x02 => Ok(cbor::map(vec![(0x01, self.key.cose_key())])),
+            0x03 => {
+                if self.pin.is_some() {
+                    return Err(ERR_PIN_REQUIRED);
+                }
+                let (protocol, shared) = self.agree(request)?;
+                let new_pin_enc = request.get(0x05).and_then(Value::as_bytes).ok_or(0x14u8)?;
+                Self::check_mac(protocol, &shared, new_pin_enc, request)?;
+                self.pin = Some(Self::decrypt_new_pin(protocol, &shared, new_pin_enc)?);
+                self.token = None;
+                Ok(Value::Null)
+            }
+            0x04 => {
+                if self.pin.is_none() {
+                    return Err(ERR_PIN_NOT_SET);
+                }
+                let (protocol, shared) = self.agree(request)?;
+                let new_pin_enc = request.get(0x05).and_then(Value::as_bytes).ok_or(0x14u8)?;
+                let pin_hash_enc = request.get(0x06).and_then(Value::as_bytes).ok_or(0x14u8)?;
+                Self::check_mac(protocol, &shared, &[new_pin_enc.as_slice(), pin_hash_enc].concat(), request)?;
+                self.check_pin_hash(protocol, &shared, pin_hash_enc)?;
+                self.pin = Some(Self::decrypt_new_pin(protocol, &shared, new_pin_enc)?);
+                self.token = None;
+                Ok(Value::Null)
+            }
             0x05 | 0x09 => {
-                let pin = self.pin.ok_or(ERR_PIN_NOT_SET)?;
-                if self.retries == 0 {
-                    return Err(ERR_PIN_BLOCKED);
+                if self.pin.is_none() {
+                    return Err(ERR_PIN_NOT_SET);
                 }
-                if self.consecutive_failures >= 3 {
-                    return Err(ERR_PIN_AUTH_BLOCKED);
-                }
-                let protocol = match request.get(0x01).and_then(Value::sint) {
-                    Some(1) => PinProtocol::One,
-                    Some(2) => PinProtocol::Two,
-                    _ => return Err(0x02),
-                };
-                let shared = self.key.shared(protocol, request.get(0x03).ok_or(0x14u8)?);
+                let (protocol, shared) = self.agree(request)?;
                 let encrypted = request.get(0x06).and_then(Value::as_bytes).ok_or(0x14u8)?;
-                let pin_hash = AuthenticatorSide::decrypt(protocol, &shared, encrypted);
-                if pin_hash != Sha256::digest(pin.as_bytes())[..16] {
-                    self.retries -= 1;
-                    self.consecutive_failures += 1;
-                    self.token = None;
-                    return Err(match (self.retries, self.consecutive_failures) {
-                        (0, _) => ERR_PIN_BLOCKED,
-                        (_, 3..) => ERR_PIN_AUTH_BLOCKED,
-                        _ => ERR_PIN_INVALID,
-                    });
-                }
-                self.retries = 8;
-                self.consecutive_failures = 0;
+                self.check_pin_hash(protocol, &shared, encrypted)?;
                 let permissions = match subcommand {
                     0x09 => request.get(0x09).and_then(Value::uint).ok_or(0x14u8)?,
                     _ => 0x04,
@@ -163,6 +168,65 @@ impl FakeAuthenticator {
             }
             _ => Err(0x3e),
         }
+    }
+
+    /// Reads the protocol and derives the shared secret of a request.
+    fn agree(&self, request: Fields<'_>) -> Result<(PinProtocol, Vec<u8>), u8> {
+        let protocol = match request.get(0x01).and_then(Value::sint) {
+            Some(1) => PinProtocol::One,
+            Some(2) => PinProtocol::Two,
+            _ => return Err(0x02),
+        };
+        Ok((protocol, self.key.shared(protocol, request.get(0x03).ok_or(0x14u8)?)))
+    }
+
+    fn check_mac(protocol: PinProtocol, shared: &[u8], message: &[u8], request: Fields<'_>) -> Result<(), u8> {
+        let expected = AuthenticatorSide::mac(protocol, shared, message);
+        if request.get(0x04).and_then(Value::as_bytes) != Some(&expected) {
+            return Err(ERR_PIN_AUTH_INVALID);
+        }
+        Ok(())
+    }
+
+    /// Checks an encrypted PIN hash, counting failures like a real key.
+    fn check_pin_hash(&mut self, protocol: PinProtocol, shared: &[u8], encrypted: &[u8]) -> Result<(), u8> {
+        if self.retries == 0 {
+            return Err(ERR_PIN_BLOCKED);
+        }
+        if self.consecutive_failures >= 3 {
+            return Err(ERR_PIN_AUTH_BLOCKED);
+        }
+        let pin = self.pin.as_deref().ok_or(ERR_PIN_NOT_SET)?;
+        let pin_hash = AuthenticatorSide::decrypt(protocol, shared, encrypted);
+        if pin_hash != Sha256::digest(pin.as_bytes())[..16] {
+            self.retries -= 1;
+            self.consecutive_failures += 1;
+            self.token = None;
+            return Err(match (self.retries, self.consecutive_failures) {
+                (0, _) => ERR_PIN_BLOCKED,
+                (_, 3..) => ERR_PIN_AUTH_BLOCKED,
+                _ => ERR_PIN_INVALID,
+            });
+        }
+        self.retries = 8;
+        self.consecutive_failures = 0;
+        Ok(())
+    }
+
+    fn decrypt_new_pin(protocol: PinProtocol, shared: &[u8], encrypted: &[u8]) -> Result<String, u8> {
+        let expected_len = match protocol {
+            PinProtocol::One => 64,
+            PinProtocol::Two => 80,
+        };
+        if encrypted.len() != expected_len {
+            return Err(ERR_PIN_POLICY_VIOLATION);
+        }
+        let padded = AuthenticatorSide::decrypt(protocol, shared, encrypted);
+        let end = padded.iter().position(|&b| b == 0).ok_or(ERR_PIN_POLICY_VIOLATION)?;
+        if end < 4 || padded[end..].iter().any(|&b| b != 0) {
+            return Err(ERR_PIN_POLICY_VIOLATION);
+        }
+        String::from_utf8(padded[..end].to_vec()).map_err(|_| ERR_PIN_POLICY_VIOLATION)
     }
 
     fn check_token(&self, request: Fields<'_>, subcommand: i64) -> Result<(), u8> {
@@ -262,6 +326,23 @@ impl FakeAuthenticator {
                 Ok(first)
             }
             0x03 | 0x05 => self.pending.pop_front().ok_or(ERR_NOT_ALLOWED),
+            0x06 => {
+                self.check_token(request, subcommand)?;
+                let id = request
+                    .get(0x02)
+                    .and_then(|p| Fields::of(p).ok()?.get(0x02).cloned())
+                    .and_then(|d| Fields::of(&d).ok()?.get_text_key("id").and_then(Value::as_bytes).cloned())
+                    .ok_or(0x14u8)?;
+                let before: usize = self.parties.iter().map(|(_, c)| c.len()).sum();
+                for (_, credentials) in &mut self.parties {
+                    credentials.retain(|c| c.credential_id != id);
+                }
+                self.parties.retain(|(_, c)| !c.is_empty());
+                let after: usize = self.parties.iter().map(|(_, c)| c.len()).sum();
+                // Like FIDO2Applet, any write invalidates the PIN token.
+                self.token = None;
+                if before == after { Err(ERR_NO_CREDENTIALS) } else { Ok(Value::Null) }
+            }
             _ => Err(0x3e),
         }
     }
@@ -293,6 +374,7 @@ impl Channel for FakeAuthenticator {
             Command::CredentialManagementPreview => Err(0x01),
         };
         Ok(match result {
+            Ok(Value::Null) => vec![OK],
             Ok(body) => [vec![OK], cbor::encode(&body)].concat(),
             Err(status) => vec![status],
         })
@@ -302,7 +384,7 @@ impl Channel for FakeAuthenticator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Authenticator, Permissions, Pin, Status};
+    use crate::{Authenticator, Error, Permissions, Pin, Status};
 
     fn pin_token_attempts(fake: &FakeAuthenticator) -> usize {
         fake.log
@@ -433,5 +515,108 @@ mod tests {
         assert_eq!(error.status(), Some(Status::PinNotSet));
         let fake = authenticator.into_transport();
         assert!(fake.log.iter().all(|(c, _)| *c == Command::GetInfo));
+    }
+
+    fn client_pin_writes(fake: &FakeAuthenticator) -> usize {
+        fake.log
+            .iter()
+            .filter(|(c, s)| *c == Command::ClientPin && matches!(s, 0x03 | 0x04))
+            .count()
+    }
+
+    #[test]
+    fn sets_a_first_pin_with_either_protocol() {
+        for protocols in [vec![2, 1], vec![1]] {
+            let mut fake = FakeAuthenticator::new();
+            fake.pin = None;
+            fake.protocols = protocols;
+            let mut authenticator = open(fake);
+            authenticator.set_pin(&Pin::new("clé-4321").unwrap()).unwrap();
+            assert!(authenticator.info().pin_is_set());
+            assert!(authenticator.pin_token(&Pin::new("clé-4321").unwrap(), Permissions::CREDENTIAL_MANAGEMENT).is_ok());
+            assert_eq!(authenticator.into_transport().pin.as_deref(), Some("clé-4321"));
+        }
+    }
+
+    #[test]
+    fn invalid_new_pins_are_never_sent() {
+        let mut fake = FakeAuthenticator::new();
+        fake.pin = None;
+        let mut authenticator = open(fake);
+        let error = authenticator.set_pin(&Pin::new("123").unwrap()).unwrap_err();
+        assert!(matches!(error, Error::Pin(crate::PinError::TooShort { min: 4 })));
+        let error = authenticator
+            .change_pin(&Pin::new("1234").unwrap(), &Pin::new("5678").unwrap())
+            .unwrap_err();
+        assert_eq!(error.status(), Some(Status::PinNotSet));
+        assert_eq!(client_pin_writes(&authenticator.into_transport()), 0);
+    }
+
+    #[test]
+    fn set_pin_refuses_to_replace_an_existing_pin() {
+        let mut authenticator = open(FakeAuthenticator::new());
+        let error = authenticator.set_pin(&Pin::new("5678").unwrap()).unwrap_err();
+        assert_eq!(error.status(), Some(Status::NotAllowed));
+        assert_eq!(client_pin_writes(&authenticator.into_transport()), 0);
+    }
+
+    #[test]
+    fn changes_the_pin_with_either_protocol() {
+        for protocols in [vec![2, 1], vec![1]] {
+            let mut fake = FakeAuthenticator::new();
+            fake.protocols = protocols;
+            let mut authenticator = open(fake);
+            authenticator
+                .change_pin(&Pin::new("1234").unwrap(), &Pin::new("5678").unwrap())
+                .unwrap();
+            let fake = authenticator.into_transport();
+            assert_eq!(fake.pin.as_deref(), Some("5678"));
+            assert_eq!(fake.retries, 8);
+        }
+    }
+
+    #[test]
+    fn a_wrong_current_pin_costs_one_attempt_and_changes_nothing() {
+        let mut authenticator = open(FakeAuthenticator::new());
+        let error = authenticator
+            .change_pin(&Pin::new("0000").unwrap(), &Pin::new("5678").unwrap())
+            .unwrap_err();
+        assert_eq!(error.status(), Some(Status::PinInvalid));
+        let fake = authenticator.into_transport();
+        assert_eq!(fake.pin.as_deref(), Some("1234"));
+        assert_eq!(fake.retries, 7);
+        assert_eq!(client_pin_writes(&fake), 1);
+    }
+
+    #[test]
+    fn deletes_a_passkey_and_reports_the_spent_token() {
+        let mut authenticator = open(FakeAuthenticator::new());
+        let pin = Pin::new("1234").unwrap();
+        let token = authenticator.pin_token(&pin, Permissions::CREDENTIAL_MANAGEMENT).unwrap();
+        let parties = authenticator.relying_parties(&token).unwrap();
+        let credentials = authenticator.credentials(&token, &parties[0]).unwrap();
+        authenticator.delete_credential(&token, &credentials[0].id).unwrap();
+
+        // The write spent the token, as on FIDO2Applet.
+        let error = authenticator.relying_parties(&token).unwrap_err();
+        assert_eq!(error.status(), Some(Status::PinAuthInvalid));
+
+        let token = authenticator.pin_token(&pin, Permissions::CREDENTIAL_MANAGEMENT).unwrap();
+        let parties = authenticator.relying_parties(&token).unwrap();
+        let remaining = authenticator.credentials(&token, &parties[0]).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].user.name.as_deref(), Some("alex-work"));
+    }
+
+    #[test]
+    fn deleting_a_missing_passkey_fails() {
+        let mut authenticator = open(FakeAuthenticator::new());
+        let token = authenticator
+            .pin_token(&Pin::new("1234").unwrap(), Permissions::CREDENTIAL_MANAGEMENT)
+            .unwrap();
+        let error = authenticator
+            .delete_credential(&token, &crate::CredentialId(vec![0xff; 64]))
+            .unwrap_err();
+        assert_eq!(error.status(), Some(Status::NoCredentials));
     }
 }

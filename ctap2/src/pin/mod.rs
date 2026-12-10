@@ -56,6 +56,13 @@ impl Pin {
         Ok(())
     }
 
+    /// The PIN padded with zeros to 64 bytes, as encrypted in `newPinEnc`.
+    pub(crate) fn padded(&self) -> Zeroizing<[u8; 64]> {
+        let mut padded = Zeroizing::new([0u8; 64]);
+        padded[..self.0.len()].copy_from_slice(self.0.as_bytes());
+        padded
+    }
+
     /// `LEFT(SHA-256(pin), 16)`, as sent in `pinHashEnc`.
     pub(crate) fn hash(&self) -> Zeroizing<[u8; 16]> {
         let digest = Zeroizing::new(Sha256::digest(self.0.as_bytes()));
@@ -183,6 +190,13 @@ mod tests {
         assert_eq!(Pin::new("123").unwrap().check_new(1).unwrap_err(), PinError::TooShort { min: 4 });
         // Length is counted in code points, not bytes.
         assert!(Pin::new("éééé").unwrap().check_new(4).is_ok());
+    }
+
+    #[test]
+    fn padding_fills_64_bytes_with_zeros() {
+        let padded = Pin::new("clé").unwrap().padded();
+        assert_eq!(&padded[..4], "clé".as_bytes());
+        assert!(padded[4..].iter().all(|&b| b == 0));
     }
 
     #[test]
