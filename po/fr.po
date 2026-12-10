@@ -1,0 +1,92 @@
+# French translation of Sésame.
+# Copyright (C) 2026 Michaël Guay-Lambert
+# This file is distributed under the same license as the sesame package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: sesame\n"
+"PO-Revision-Date: 2026-12-10 00:30-0500\n"
+"Last-Translator: Michaël Guay-Lambert\n"
+"Report-Msgid-Bugs-To: \n"
+"Language-Team: French\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: data/io.github.mguaylam.Sesame.desktop.in:2
+msgid "Sésame"
+msgstr "Sésame"
+
+#: data/io.github.mguaylam.Sesame.desktop.in:3
+msgid "Manage the PIN and passkeys of your security keys"
+msgstr "Gérez le PIN et les passkeys de vos clés de sécurité"
+
+#. Translators: search terms for this application. Keep the semicolons.
+#: data/io.github.mguaylam.Sesame.desktop.in:5
+msgid "FIDO2;FIDO;passkey;WebAuthn;security key;smart card;PIN;"
+msgstr "FIDO2;FIDO;passkey;clé d’accès;WebAuthn;clé de sécurité;carte à puce;PIN;"
+
+#: data/io.github.mguaylam.Sesame.gschema.xml:5
+msgid "Window width"
+msgstr "Largeur de la fenêtre"
+
+#: data/io.github.mguaylam.Sesame.gschema.xml:9
+msgid "Window height"
+msgstr "Hauteur de la fenêtre"
+
+#: data/io.github.mguaylam.Sesame.gschema.xml:13
+msgid "Whether the window is maximized"
+msgstr "Si la fenêtre est maximisée"
+
+#: data/io.github.mguaylam.Sesame.metainfo.xml.in:9
+msgid "Manage your security keys"
+msgstr "Gérez vos clés de sécurité"
+
+#: data/io.github.mguaylam.Sesame.metainfo.xml.in:11
+msgid ""
+"Sésame looks after FIDO2 security keys, including smart cards in a PC/SC "
+"reader. See what a key supports, set or change its PIN, and review or delete "
+"the passkeys it stores."
+msgstr ""
+"Sésame prend soin de vos clés de sécurité FIDO2, y compris des cartes à puce "
+"dans un lecteur PC/SC. Voyez ce que la clé prend en charge, définissez ou "
+"changez son PIN, et consultez ou supprimez les passkeys qu’elle contient."
+
+#: data/io.github.mguaylam.Sesame.metainfo.xml.in:16
+msgid ""
+"Every change to a key asks for confirmation first, and the PIN is never "
+"stored."
+msgstr ""
+"Chaque modification d’une clé demande d’abord une confirmation, et le PIN "
+"n’est jamais conservé."
+
+#: data/ui/window.blp:30
+msgid "Main Menu"
+msgstr "Menu principal"
+
+#: data/ui/window.blp:51
+msgid "Security Key"
+msgstr "Clé de sécurité"
+
+#: data/ui/window.blp:60
+msgid "No Security Key"
+msgstr "Aucune clé de sécurité"
+
+#: data/ui/window.blp:61
+msgid "Insert your card into the reader, or place it on the contactless area."
+msgstr "Insérez votre carte dans le lecteur, ou posez-la sur la zone sans contact."
+
+#: data/ui/window.blp:72
+msgid "_About Sésame"
+msgstr "À _propos de Sésame"
+
+#: src/application.rs:77
+msgid "Manage the PIN and passkeys of your FIDO2 security keys"
+msgstr "Gérez le PIN et les passkeys de vos clés de sécurité FIDO2"
+
+#. Translators: replace with your name, one per line.
+#: src/application.rs:82
+msgid "translator-credits"
+msgstr "Michaël Guay-Lambert"

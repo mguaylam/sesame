@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 Michaël Guay-Lambert -->
+<component type="desktop-application">
+  <id>io.github.mguaylam.Sesame</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name translate="no">Sésame</name>
+  <summary>Manage your security keys</summary>
+  <description>
+    <p>
+      Sésame looks after FIDO2 security keys, including smart cards in a
+      PC/SC reader. See what a key supports, set or change its PIN, and review
+      or delete the passkeys it stores.
+    </p>
+    <p>
+      Every change to a key asks for confirmation first, and the PIN is never
+      stored.
+    </p>
+  </description>
+
+  <developer id="io.github.mguaylam">
+    <name translate="no">Michaël Guay-Lambert</name>
+  </developer>
+
+  <url type="homepage">https://github.com/mguaylam/sesame</url>
+  <url type="bugtracker">https://github.com/mguaylam/sesame/issues</url>
+  <url type="vcs-browser">https://github.com/mguaylam/sesame</url>
+
+  <launchable type="desktop-id">io.github.mguaylam.Sesame.desktop</launchable>
+  <translation type="gettext">sesame</translation>
+  <content_rating type="oars-1.1"/>
+
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <control>touch</control>
+  </supports>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#a3c6f2</color>
+    <color type="primary" scheme_preference="dark">#1d3f6e</color>
+  </branding>
+
+  <releases>
+    <release version="0.1.0" type="development" date="2026-12-10">
+      <description translate="no">
+        <p>Initial development snapshot.</p>
+      </description>
+    </release>
+  </releases>
+</component>

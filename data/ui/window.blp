@@ -1,0 +1,76 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $SesameWindow: Adw.ApplicationWindow {
+  title: "Sésame";
+  width-request: 360;
+  height-request: 294;
+
+  Adw.Breakpoint {
+    condition ("max-width: 640sp")
+
+    setters {
+      split_view.collapsed: true;
+    }
+  }
+
+  content: Adw.NavigationSplitView split_view {
+    min-sidebar-width: 260;
+    max-sidebar-width: 320;
+
+    sidebar: Adw.NavigationPage {
+      title: "Sésame";
+      tag: "devices";
+
+      child: Adw.ToolbarView {
+        [top]
+        Adw.HeaderBar {
+          [end]
+          MenuButton {
+            primary: true;
+            icon-name: "open-menu-symbolic";
+            tooltip-text: _("Main Menu");
+            menu-model: primary_menu;
+          }
+        }
+
+        content: ScrolledWindow {
+          hscrollbar-policy: never;
+
+          child: ListBox device_list {
+            selection-mode: single;
+
+            styles [
+              "navigation-sidebar",
+            ]
+          };
+        };
+      };
+    };
+
+    content: Adw.NavigationPage {
+      title: _("Security Key");
+      tag: "device";
+
+      child: Adw.ToolbarView {
+        [top]
+        Adw.HeaderBar {}
+
+        content: Adw.StatusPage {
+          icon-name: "smartcard-symbolic";
+          title: _("No Security Key");
+          description: _("Insert your card into the reader, or place it on the contactless area.");
+        };
+      };
+    };
+  };
+}
+
+menu primary_menu {
+  section {
+    item {
+      label: _("_About Sésame");
+      action: "app.about";
+    }
+  }
+}

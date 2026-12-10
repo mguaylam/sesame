@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Sésame
+Comment=Manage the PIN and passkeys of your security keys
+# Translators: search terms for this application. Keep the semicolons.
+Keywords=FIDO2;FIDO;passkey;WebAuthn;security key;smart card;PIN;
+Exec=sesame
+Icon=io.github.mguaylam.Sesame
+Terminal=false
+Type=Application
+Categories=GTK;GNOME;Utility;Security;
+StartupNotify=true

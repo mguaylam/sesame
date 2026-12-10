@@ -1,0 +1,5 @@
+data/io.github.mguaylam.Sesame.desktop.in
+data/io.github.mguaylam.Sesame.gschema.xml
+data/io.github.mguaylam.Sesame.metainfo.xml.in
+data/ui/window.blp
+src/application.rs
