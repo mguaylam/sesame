@@ -10,8 +10,13 @@
   <description>
     <p>
       Sésame looks after FIDO2 security keys, including smart cards in a
-      PC/SC reader. See what a key supports, set or change its PIN, and review
-      or delete the passkeys it stores.
+      PC/SC reader. See what a key supports, set or change its PIN, choose
+      whether it asks for the PIN every time, and review or delete the
+      passkeys it stores.
+    </p>
+    <p>
+      On smart cards, Sésame also changes and unblocks the PINs of the OpenPGP
+      application, as used by GnuPG, and of the PIV application.
     </p>
     <p>
       Every change to a key asks for confirmation first, and the PIN is never
@@ -26,6 +31,8 @@
   <url type="homepage">https://github.com/mguaylam/sesame</url>
   <url type="bugtracker">https://github.com/mguaylam/sesame/issues</url>
   <url type="vcs-browser">https://github.com/mguaylam/sesame</url>
+  <url type="contribute">https://github.com/mguaylam/sesame/blob/main/CONTRIBUTING.md</url>
+  <url type="translate">https://github.com/mguaylam/sesame/blob/main/CONTRIBUTING.md#translating</url>
 
   <launchable type="desktop-id">io.github.mguaylam.Sesame.desktop</launchable>
   <translation type="gettext">sesame</translation>
