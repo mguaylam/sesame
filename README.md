@@ -1,14 +1,16 @@
 # Sésame
 
 Sésame is a GNOME app for managing FIDO2 security keys: see what a key
-supports, set or change its PIN, and review or delete the passkeys it stores.
+supports, set or change its PIN, choose whether it asks for the PIN every
+time, and review or delete the passkeys it stores.
 It talks to USB keys over HID and to cards over PC/SC, so it also works with
 Java Cards running [FIDO2Applet](https://github.com/BryanJacobs/FIDO2Applet)
 in an ordinary smart card reader.
 
 On cards, it also changes the PINs of the OpenPGP application (user and admin
-PIN, as used by GnuPG) and of the PIV application (PIN and PUK), and unblocks
-the user PIN or the PIV PIN.
+PIN, as used by GnuPG) and of the PIV application (PIN and PUK), unblocks
+the user PIN or the PIV PIN, and sets whether OpenPGP signatures need the
+PIN each time.
 
 Every write to a key asks for confirmation, the PIN is never stored, and the
 app cannot reset a key.
@@ -24,7 +26,11 @@ app cannot reset a key.
   dropped and hidden from `Debug`. PIN tokens stay on the worker thread and
   are dropped when the passkeys page closes, when the card goes away and when
   the window closes. Logs carry command names, status codes and lengths only.
-- `sesame-ctap2` has no `authenticatorReset` and no `authenticatorConfig`.
+- `sesame-ctap2` has no `authenticatorReset`. Of `authenticatorConfig` it
+  only has the alwaysUv toggle, which it sends only when the current value
+  differs from the one asked for, and checks afterwards.
+- Switching a setting (alwaysUv, the OpenPGP signature PIN policy) asks for
+  confirmation first, then for the PIN that the card requires.
 - `sesame-iso7816` checks a new OpenPGP or PIV secret before sending it,
   asks the card to forget a validated PIN after every operation, and refuses
   OpenPGP cards that derive PINs with a KDF rather than send them wrong.
