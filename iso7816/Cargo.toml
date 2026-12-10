@@ -1,0 +1,27 @@
+[package]
+name = "sesame-iso7816"
+description = "Read and change the PINs of OpenPGP and PIV smart card applications"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "iso7816"
+
+[features]
+default = ["pcsc"]
+# The PC/SC link. Without it the crate builds and tests with no system
+# library at all.
+pcsc = ["dep:pcsc"]
+
+[dependencies]
+log = "0.4"
+pcsc = { version = "2.9", optional = true }
+thiserror = "2"
+zeroize = { version = "1.9", features = ["derive"] }
+
+[[example]]
+name = "status"
+required-features = ["pcsc"]

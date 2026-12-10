@@ -31,6 +31,12 @@ mod cred_mgmt {
     pub const DELETE_CREDENTIAL: u8 = 0x06;
 }
 
+/// `authenticatorConfig` subcommands (CTAP 2.1, section 6.11). Only the
+/// alwaysUv toggle is used: no enterprise attestation, no PIN policy.
+mod config {
+    pub const TOGGLE_ALWAYS_UV: u8 = 0x02;
+}
+
 /// An authenticator reached through a [`Transport`].
 pub struct Authenticator<T> {
     transport: T,
@@ -264,6 +270,41 @@ impl<T: Transport> Authenticator<T> {
             let request = cred_mgmt_request(token, cred_mgmt::DELETE_CREDENTIAL, Some(params));
             call_raw(channel, command, &cbor::encode(&request)).map(drop)
         })
+    }
+
+    /// Makes the authenticator require the PIN for every operation, or
+    /// not, as `on` says.
+    ///
+    /// CTAP only offers a toggle, so the current setting is read first and
+    /// nothing is sent when it already matches; the setting is read again
+    /// afterwards to check the result. `token` needs
+    /// [`Permissions::AUTHENTICATOR_CONFIG`]. This writes to the
+    /// authenticator.
+    pub fn set_always_uv(&mut self, token: &PinToken, on: bool) -> Result<()> {
+        if !self.info.can_toggle_always_uv() {
+            return Err(Error::Unsupported("switching alwaysUv"));
+        }
+        if self.refresh_info()?.always_uv() == Some(on) {
+            return Ok(());
+        }
+        run(&mut self.transport, |channel| {
+            let subcommand = config::TOGGLE_ALWAYS_UV;
+            // authenticate(token, 32 × 0xff ‖ 0x0d ‖ subCommand)
+            let mut message = Zeroizing::new(vec![0xff; 32]);
+            message.push(Command::AuthenticatorConfig.byte());
+            message.push(subcommand);
+            let request = cbor::map(vec![
+                (0x01, cbor::int(subcommand.into())),
+                (0x03, cbor::int(token.protocol().number().into())),
+                (0x04, cbor::bytes(&token.authenticate(&message))),
+            ]);
+            call_raw(channel, Command::AuthenticatorConfig, &cbor::encode(&request)).map(drop)
+        })?;
+        if self.refresh_info()?.always_uv() == Some(on) {
+            Ok(())
+        } else {
+            Err(Error::Malformed("alwaysUv did not change"))
+        }
     }
 
     /// Records that a PIN is now set, without asking the authenticator.

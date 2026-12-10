@@ -104,8 +104,9 @@ template $SesameWindow: Adw.ApplicationWindow {
                   name: "device";
 
                   child: Adw.PreferencesPage {
-                    Adw.PreferencesGroup pin_group {
-                      title: _("PIN");
+                    Adw.PreferencesGroup fido_group {
+                      title: _("FIDO2");
+                      description: _("Passkeys to sign in to sites, and the PIN that protects them");
 
                       Adw.ActionRow pin_row {
                         use-markup: false;
@@ -121,10 +122,12 @@ template $SesameWindow: Adw.ApplicationWindow {
                           "property",
                         ]
                       }
-                    }
 
-                    Adw.PreferencesGroup passkeys_group {
-                      title: _("Passkeys");
+                      Adw.SwitchRow always_uv_row {
+                        use-markup: false;
+                        title: _("Always Ask for the PIN");
+                        subtitle: _("Every use of a passkey needs the PIN");
+                      }
 
                       Adw.ActionRow passkeys_row {
                         use-markup: false;
@@ -139,7 +142,111 @@ template $SesameWindow: Adw.ApplicationWindow {
                       }
                     }
 
-                    Adw.PreferencesGroup {
+                    Adw.PreferencesGroup openpgp_group {
+                      title: _("OpenPGP");
+
+                      Adw.ActionRow openpgp_user_row {
+                        use-markup: false;
+                        title: _("User PIN");
+                        activatable: true;
+
+                        [suffix]
+                        Image {
+                          icon-name: "go-next-symbolic";
+                          accessible-role: presentation;
+                        }
+
+                        styles [
+                          "property",
+                        ]
+                      }
+
+                      Adw.ActionRow openpgp_admin_row {
+                        use-markup: false;
+                        title: _("Admin PIN");
+                        activatable: true;
+
+                        [suffix]
+                        Image {
+                          icon-name: "go-next-symbolic";
+                          accessible-role: presentation;
+                        }
+
+                        styles [
+                          "property",
+                        ]
+                      }
+
+                      Adw.ActionRow openpgp_unblock_row {
+                        use-markup: false;
+                        title: _("Unblock the User PIN");
+                        subtitle: _("With the admin PIN");
+                        activatable: true;
+
+                        [suffix]
+                        Image {
+                          icon-name: "go-next-symbolic";
+                          accessible-role: presentation;
+                        }
+                      }
+
+                      Adw.SwitchRow openpgp_signature_row {
+                        use-markup: false;
+                        title: _("PIN for Each Signature");
+                        subtitle: _("Otherwise, the card signs without asking again until it is removed");
+                      }
+                    }
+
+                    Adw.PreferencesGroup piv_group {
+                      title: _("PIV");
+
+                      Adw.ActionRow piv_pin_row {
+                        use-markup: false;
+                        title: _("PIN");
+                        activatable: true;
+
+                        [suffix]
+                        Image {
+                          icon-name: "go-next-symbolic";
+                          accessible-role: presentation;
+                        }
+
+                        styles [
+                          "property",
+                        ]
+                      }
+
+                      Adw.ActionRow piv_puk_row {
+                        use-markup: false;
+                        title: _("PUK");
+                        activatable: true;
+
+                        [suffix]
+                        Image {
+                          icon-name: "go-next-symbolic";
+                          accessible-role: presentation;
+                        }
+
+                        styles [
+                          "property",
+                        ]
+                      }
+
+                      Adw.ActionRow piv_unblock_row {
+                        use-markup: false;
+                        title: _("Unblock the PIN");
+                        subtitle: _("With the PUK");
+                        activatable: true;
+
+                        [suffix]
+                        Image {
+                          icon-name: "go-next-symbolic";
+                          accessible-role: presentation;
+                        }
+                      }
+                    }
+
+                    Adw.PreferencesGroup info_group {
                       title: _("Information");
 
                       Adw.ActionRow versions_row {

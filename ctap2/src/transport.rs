@@ -20,6 +20,8 @@ pub enum Command {
     /// pre-release, for authenticators that only advertise
     /// `credentialMgmtPreview`.
     CredentialManagementPreview = 0x41,
+    /// `authenticatorConfig`
+    AuthenticatorConfig = 0x0d,
 }
 
 impl Command {
@@ -36,6 +38,7 @@ impl fmt::Display for Command {
             Self::ClientPin => "authenticatorClientPIN",
             Self::CredentialManagement => "authenticatorCredentialManagement",
             Self::CredentialManagementPreview => "authenticatorCredentialManagement (preview)",
+            Self::AuthenticatorConfig => "authenticatorConfig",
         })
     }
 }

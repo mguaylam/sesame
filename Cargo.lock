@@ -1078,6 +1078,8 @@ dependencies = [
  "libadwaita",
  "log",
  "sesame-ctap2",
+ "sesame-iso7816",
+ "zeroize",
 ]
 
 [[package]]
@@ -1097,6 +1099,16 @@ dependencies = [
  "sha2",
  "thiserror",
  "unicode-normalization",
+ "zeroize",
+]
+
+[[package]]
+name = "sesame-iso7816"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "pcsc",
+ "thiserror",
  "zeroize",
 ]
 

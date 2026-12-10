@@ -134,6 +134,17 @@ impl AuthenticatorInfo {
             .unwrap_or(4)
     }
 
+    /// Whether the authenticator requires user verification (the PIN, on
+    /// a card) for every operation, if it reports it.
+    pub fn always_uv(&self) -> Option<bool> {
+        self.option("alwaysUv")
+    }
+
+    /// Whether `alwaysUv` can be switched with `authenticatorConfig`.
+    pub fn can_toggle_always_uv(&self) -> bool {
+        self.option("authnrCfg") == Some(true) && self.always_uv().is_some() && self.pin_is_set()
+    }
+
     /// Whether the authenticator can list and delete discoverable
     /// credentials, in the final or the pre-release form.
     pub fn supports_credential_management(&self) -> bool {

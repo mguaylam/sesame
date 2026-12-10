@@ -27,6 +27,9 @@ pub(crate) struct FakeAuthenticator {
     pub retries: u64,
     pub protocols: Vec<u64>,
     pub token_with_permissions: bool,
+    /// The alwaysUv option, or `None` when not reported (and not
+    /// configurable).
+    pub always_uv: Option<bool>,
     pub parties: Vec<(&'static str, Vec<FakeCredential>)>,
     /// Every request received, as (command, subcommand).
     pub log: Vec<(Command, i64)>,
@@ -59,6 +62,7 @@ impl FakeAuthenticator {
             retries: 8,
             protocols: vec![2, 1],
             token_with_permissions: true,
+            always_uv: Some(true),
             parties: vec![
                 (
                     "github.com",
@@ -101,18 +105,20 @@ impl FakeAuthenticator {
     }
 
     fn info(&self) -> Value {
+        let mut options = vec![
+            (text("rk"), Value::Bool(true)),
+            (text("clientPin"), Value::Bool(self.pin.is_some())),
+            (text("credMgmt"), Value::Bool(true)),
+            (text("pinUvAuthToken"), Value::Bool(self.token_with_permissions)),
+        ];
+        if let Some(always_uv) = self.always_uv {
+            options.push((text("authnrCfg"), Value::Bool(true)));
+            options.push((text("alwaysUv"), Value::Bool(always_uv)));
+        }
         cbor::map(vec![
             (0x01, Value::Array(vec![text("FIDO_2_0"), text("FIDO_2_1")])),
             (0x03, cbor::bytes(&[0xaa; 16])),
-            (
-                0x04,
-                Value::Map(vec![
-                    (text("rk"), Value::Bool(true)),
-                    (text("clientPin"), Value::Bool(self.pin.is_some())),
-                    (text("credMgmt"), Value::Bool(true)),
-                    (text("pinUvAuthToken"), Value::Bool(self.token_with_permissions)),
-                ]),
-            ),
+            (0x04, Value::Map(options)),
             (0x06, Value::Array(self.protocols.iter().map(|&p| cbor::int(p as i64)).collect())),
         ])
     }
@@ -247,6 +253,29 @@ impl FakeAuthenticator {
         Ok(())
     }
 
+    /// Like FIDO2Applet: only the alwaysUv toggle, with an `acfg` token.
+    fn config(&mut self, request: Fields<'_>) -> Result<Value, u8> {
+        let subcommand = request.get(0x01).and_then(Value::sint).ok_or(0x14u8)?;
+        if subcommand != 0x02 || self.always_uv.is_none() {
+            return Err(0x02);
+        }
+        let (protocol, token, permissions) = self.token.as_ref().ok_or(ERR_PIN_REQUIRED)?;
+        let mut message = vec![0xff; 32];
+        message.extend_from_slice(&[0x0d, 0x02]);
+        let expected = AuthenticatorSide::mac(*protocol, token, &message);
+        if request.get(0x03).and_then(Value::sint) != Some(protocol.number().into())
+            || request.get(0x04).and_then(Value::as_bytes) != Some(&expected)
+        {
+            return Err(ERR_PIN_AUTH_INVALID);
+        }
+        if permissions & 0x20 == 0 {
+            return Err(ERR_PIN_AUTH_INVALID);
+        }
+        self.always_uv = self.always_uv.map(|on| !on);
+        self.token = None;
+        Ok(Value::Null)
+    }
+
     fn credential_management(&mut self, request: Fields<'_>) -> Result<Value, u8> {
         let subcommand = request.get(0x01).and_then(Value::sint).ok_or(0x14u8)?;
         match subcommand {
@@ -372,6 +401,7 @@ impl Channel for FakeAuthenticator {
             Command::ClientPin => self.client_pin(fields.unwrap()),
             Command::CredentialManagement => self.credential_management(fields.unwrap()),
             Command::CredentialManagementPreview => Err(0x01),
+            Command::AuthenticatorConfig => self.config(fields.unwrap()),
         };
         Ok(match result {
             Ok(Value::Null) => vec![OK],
@@ -515,6 +545,65 @@ mod tests {
         assert_eq!(error.status(), Some(Status::PinNotSet));
         let fake = authenticator.into_transport();
         assert!(fake.log.iter().all(|(c, _)| *c == Command::GetInfo));
+    }
+
+    fn config_writes(fake: &FakeAuthenticator) -> usize {
+        fake.log.iter().filter(|(c, _)| *c == Command::AuthenticatorConfig).count()
+    }
+
+    #[test]
+    fn switches_always_uv_both_ways_with_either_protocol() {
+        for protocols in [vec![2, 1], vec![1]] {
+            let mut fake = FakeAuthenticator::new();
+            fake.protocols = protocols;
+            let mut authenticator = open(fake);
+            assert!(authenticator.info().can_toggle_always_uv());
+            let pin = Pin::new("1234").unwrap();
+            let token = authenticator.pin_token(&pin, Permissions::AUTHENTICATOR_CONFIG).unwrap();
+            authenticator.set_always_uv(&token, false).unwrap();
+            assert_eq!(authenticator.info().always_uv(), Some(false));
+            // The write spent the token, like on FIDO2Applet.
+            let token = authenticator.pin_token(&pin, Permissions::AUTHENTICATOR_CONFIG).unwrap();
+            authenticator.set_always_uv(&token, true).unwrap();
+            assert_eq!(authenticator.info().always_uv(), Some(true));
+            assert_eq!(config_writes(&authenticator.into_transport()), 2);
+        }
+    }
+
+    #[test]
+    fn never_toggles_a_setting_that_already_matches() {
+        let mut authenticator = open(FakeAuthenticator::new());
+        let token = authenticator
+            .pin_token(&Pin::new("1234").unwrap(), Permissions::AUTHENTICATOR_CONFIG)
+            .unwrap();
+        // The card says alwaysUv is on: asking for on must not flip it off.
+        authenticator.set_always_uv(&token, true).unwrap();
+        let fake = authenticator.into_transport();
+        assert_eq!(fake.always_uv, Some(true));
+        assert_eq!(config_writes(&fake), 0);
+    }
+
+    #[test]
+    fn config_needs_the_acfg_permission() {
+        let mut authenticator = open(FakeAuthenticator::new());
+        let token = authenticator
+            .pin_token(&Pin::new("1234").unwrap(), Permissions::CREDENTIAL_MANAGEMENT)
+            .unwrap();
+        let error = authenticator.set_always_uv(&token, false).unwrap_err();
+        assert_eq!(error.status(), Some(Status::PinAuthInvalid));
+        assert_eq!(authenticator.into_transport().always_uv, Some(true));
+    }
+
+    #[test]
+    fn config_is_refused_without_authnr_cfg() {
+        let mut fake = FakeAuthenticator::new();
+        fake.always_uv = None;
+        let mut authenticator = open(fake);
+        let token = authenticator
+            .pin_token(&Pin::new("1234").unwrap(), Permissions::AUTHENTICATOR_CONFIG)
+            .unwrap();
+        assert!(matches!(authenticator.set_always_uv(&token, false), Err(Error::Unsupported(_))));
+        assert_eq!(config_writes(&authenticator.into_transport()), 0);
     }
 
     fn client_pin_writes(fake: &FakeAuthenticator) -> usize {

@@ -4,8 +4,9 @@
 
 use std::ffi::CStr;
 
-use ctap2::{AuthenticatorInfo, Error, PinRetries, Status, TransportError};
+use ctap2::{AuthenticatorInfo, Error, PinError, PinRetries, Status, TransportError};
 
+use crate::change_pin_dialog::{Attempts, DialogSpec};
 use crate::device::DeviceId;
 use crate::i18n::{gettext, ngettext};
 
@@ -94,6 +95,62 @@ pub fn pin_state(info: &AuthenticatorInfo, retries: Option<PinRetries>) -> Strin
         Some(r) if r.power_cycle_required => gettext("Suspended: remove and insert the card again"),
         Some(r) => plural("Set, {} attempt left", "Set, {} attempts left", r.retries),
         None => gettext("Set"),
+    }
+}
+
+/// The words of the dialog that sets or changes the FIDO2 PIN.
+pub fn fido_pin_dialog(changing: bool, min_length: usize) -> DialogSpec {
+    let (title, action) = if changing {
+        (gettext("Change PIN"), gettext("_Change"))
+    } else {
+        (gettext("Set PIN"), gettext("_Set"))
+    };
+    DialogSpec {
+        title,
+        action,
+        current_label: changing.then(|| gettext("Current PIN")),
+        new_label: gettext("New PIN"),
+        repeat_label: gettext("Repeat New PIN"),
+        hint: plural(
+            "The new PIN needs at least {} character.",
+            "The new PIN needs at least {} characters.",
+            min_length as u64,
+        ),
+    }
+}
+
+/// Why a new FIDO2 PIN was refused.
+pub fn new_pin_message(error: PinError, min_length: usize) -> String {
+    match error {
+        PinError::Empty => gettext("Enter a new PIN."),
+        PinError::TooShort { .. } => plural(
+            "The new PIN needs at least {} character.",
+            "The new PIN needs at least {} characters.",
+            min_length as u64,
+        ),
+        PinError::TooLong => gettext("This PIN is too long."),
+        PinError::InvalidCharacter => gettext("This PIN contains a character that is not allowed."),
+    }
+}
+
+/// The attempts left, as the PIN dialogs show them.
+pub fn attempts(retries: Option<PinRetries>) -> Attempts {
+    match retries {
+        None => Attempts::Reading,
+        Some(r) if r.retries == 0 => Attempts::Blocked,
+        Some(r) if r.power_cycle_required => Attempts::Suspended,
+        Some(r) => Attempts::Left(r.retries),
+    }
+}
+
+/// The state of an OpenPGP or PIV secret, from its attempts left.
+pub fn counter(attempts: Attempts) -> String {
+    match attempts {
+        Attempts::Left(n) => plural("{} attempt left", "{} attempts left", n),
+        Attempts::Blocked => gettext("Blocked"),
+        Attempts::Suspended => gettext("Suspended: remove and insert the card again"),
+        Attempts::Reading => gettext("Reading…"),
+        Attempts::NotReported | Attempts::NotNeeded => gettext("Attempts left not reported by the card"),
     }
 }
 
