@@ -8,7 +8,7 @@
   <rect x="12.5" y="31.5" width="103" height="65" rx="10.5" fill="none" stroke="#fff" stroke-opacity=".25"/>
   <rect x="25" y="46" width="28" height="23" rx="4.5" fill="url(#gold)"/>
   <path d="M34.3 46v23M43.7 46v23M25 53.7h9.3M25 61.3h9.3M43.7 53.7H53M43.7 61.3H53M34.3 57.5h9.4" stroke="#c88800" stroke-width="1.1"/>
-  <path d="M90 47a13 13 0 0 1 0 20M96 42a20 20 0 0 1 0 30M84 52a6 6 0 0 1 0 10" fill="none" stroke="#fff" stroke-opacity=".8" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M88.72 54.15A5 5 0 0 1 88.72 60.85 M92.43 50.81A10 10 0 0 1 92.43 64.19 M96.15 47.46A15 15 0 0 1 96.15 67.54" fill="none" stroke="#fff" stroke-opacity=".8" stroke-width="2.6" stroke-linecap="round"/>
   <rect x="25" y="78" width="50" height="5" rx="2.5" fill="#fff" fill-opacity=".55"/>
   <rect x="25" y="87" width="30" height="4" rx="2" fill="#fff" fill-opacity=".35"/>
 </svg>
