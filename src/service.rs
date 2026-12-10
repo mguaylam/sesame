@@ -11,60 +11,63 @@
 //! token to be obtained or dropped, but never sees one.
 
 use std::collections::HashMap;
-use std::ffi::CString;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use ctap2::hid::{self, HidDevice, HidTransport};
 use ctap2::pcsc::{Monitor, MonitorCanceller, PcscTransport, Reader};
 use ctap2::{
     Authenticator, AuthenticatorInfo, Credential, CredentialId, CredentialsMetadata, Error, Permissions, Pin,
-    PinRetries, PinToken, RelyingParty, Status, TransportError,
+    PinRetries, PinToken, RelyingParty, Status, Transport, TransportError,
 };
 
 use crate::confirm::{Confirmed, Deletion, PinChange};
+use crate::device::DeviceId;
 
 /// What the interface asks of the worker.
 pub enum Request {
-    /// Connect to the card in a reader and read its info and PIN retries.
-    Open(CString),
+    /// Connect to a security key and read its info and PIN retries.
+    Open(DeviceId),
     /// Read the PIN retry counter again.
-    Retries(CString),
+    Retries(DeviceId),
     /// Exchange a PIN for a token, then list the passkeys.
-    Unlock { reader: CString, pin: Pin },
+    Unlock { device_id: DeviceId, pin: Pin },
     /// Drop the PIN token.
-    Lock(CString),
+    Lock(DeviceId),
     /// Set or change the PIN.
     ChangePin(Confirmed<PinChange>),
     /// Delete a passkey, first exchanging `pin` for a new token if given.
     Delete { deletion: Confirmed<Deletion>, pin: Option<Pin> },
     /// Disconnect, dropping the PIN token.
-    Close(CString),
+    Close(DeviceId),
 }
 
 /// What the threads report.
 pub enum Event {
     /// The readers and the cards in them changed.
     Readers(Vec<Reader>),
+    /// The USB security keys changed.
+    HidDevices(Vec<HidDevice>),
     /// The smart card service cannot be reached; the monitor keeps trying.
     ServiceUnavailable,
     /// A card was opened.
-    Opened { reader: CString, info: Box<AuthenticatorInfo>, retries: Option<PinRetries> },
+    Opened { device_id: DeviceId, info: Box<AuthenticatorInfo>, retries: Option<PinRetries> },
     /// The PIN retry counter was read.
-    Retries { reader: CString, retries: PinRetries },
+    Retries { device_id: DeviceId, retries: PinRetries },
     /// The PIN was accepted and the passkeys were read.
-    Unlocked { reader: CString, passkeys: Passkeys, retries: Option<PinRetries> },
+    Unlocked { device_id: DeviceId, passkeys: Passkeys, retries: Option<PinRetries> },
     /// The PIN was set or changed.
-    PinChanged { reader: CString, info: Box<AuthenticatorInfo>, retries: Option<PinRetries> },
+    PinChanged { device_id: DeviceId, info: Box<AuthenticatorInfo>, retries: Option<PinRetries> },
     /// A passkey was deleted.
-    Deleted { reader: CString, credential: CredentialId },
+    Deleted { device_id: DeviceId, credential: CredentialId },
     /// The key wants the PIN again before it deletes: the token was spent
     /// by an earlier write, or the PIN given was refused (`error`). The
     /// approved deletion comes back, to be sent again with a PIN.
     DeleteNeedsPin { deletion: Confirmed<Deletion>, error: Option<Error>, retries: Option<PinRetries> },
     /// A request failed. `retries` is read again after any PIN failure.
-    Failed { reader: CString, operation: Operation, error: Error, retries: Option<PinRetries> },
+    Failed { device_id: DeviceId, operation: Operation, error: Error, retries: Option<PinRetries> },
 }
 
 /// Which request an [`Event::Failed`] answers.
@@ -109,10 +112,17 @@ impl Service {
         thread::Builder::new()
             .name("sesame-monitor".into())
             .spawn({
-                let (stop, canceller) = (stop.clone(), canceller.clone());
+                let (events, stop, canceller) = (events.clone(), stop.clone(), canceller.clone());
                 move || watch(&events, &stop, &canceller)
             })
             .expect("the monitor thread starts");
+        thread::Builder::new()
+            .name("sesame-hid".into())
+            .spawn({
+                let stop = stop.clone();
+                move || watch_hid(&events, &stop)
+            })
+            .expect("the HID thread starts");
 
         let service = Self { requests: Some(requests), worker: Some(worker), stop, canceller };
         (service, receiver)
@@ -183,6 +193,27 @@ fn watch(events: &async_channel::Sender<Event>, stop: &AtomicBool, canceller: &M
     }
 }
 
+/// Follows USB security keys. hidraw nodes come and go rarely, and
+/// listing them is a few reads in sysfs, so once a second is plenty.
+fn watch_hid(events: &async_channel::Sender<Event>, stop: &AtomicBool) {
+    let mut known = None;
+    while !stop.load(Ordering::SeqCst) {
+        let devices = hid::devices();
+        if known.as_ref() != Some(&devices) {
+            known = Some(devices.clone());
+            if events.send_blocking(Event::HidDevices(devices)).is_err() {
+                return;
+            }
+        }
+        for _ in 0..10 {
+            if stop.load(Ordering::SeqCst) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
 /// Waits two seconds, or less if asked to stop.
 fn pause(stop: &AtomicBool) {
     for _ in 0..20 {
@@ -194,13 +225,13 @@ fn pause(stop: &AtomicBool) {
 }
 
 struct Session {
-    authenticator: Authenticator<PcscTransport>,
+    authenticator: Authenticator<Box<dyn Transport + Send>>,
     token: Option<PinToken>,
 }
 
 #[derive(Default)]
 struct Worker {
-    sessions: HashMap<CString, Session>,
+    sessions: HashMap<DeviceId, Session>,
 }
 
 impl Worker {
@@ -216,60 +247,63 @@ impl Worker {
 
     fn handle(&mut self, request: Request) -> Option<Event> {
         match request {
-            Request::Open(reader) => Some(match self.open(&reader) {
-                Ok((info, retries)) => Event::Opened { reader, info: Box::new(info), retries },
-                Err(error) => self.failed(reader, Operation::Open, error),
+            Request::Open(device_id) => Some(match self.open(&device_id) {
+                Ok((info, retries)) => Event::Opened { device_id, info: Box::new(info), retries },
+                Err(error) => self.failed(device_id, Operation::Open, error),
             }),
-            Request::Retries(reader) => Some(match self.session(&reader).and_then(|s| s.authenticator.pin_retries()) {
-                Ok(retries) => Event::Retries { reader, retries },
-                Err(error) => self.failed(reader, Operation::Retries, error),
+            Request::Retries(device_id) => Some(match self.session(&device_id).and_then(|s| s.authenticator.pin_retries()) {
+                Ok(retries) => Event::Retries { device_id, retries },
+                Err(error) => self.failed(device_id, Operation::Retries, error),
             }),
-            Request::Unlock { reader, pin } => Some(match self.unlock(&reader, pin) {
+            Request::Unlock { device_id, pin } => Some(match self.unlock(&device_id, pin) {
                 Ok(passkeys) => {
-                    let retries = self.session(&reader).and_then(|s| s.authenticator.pin_retries()).ok();
-                    Event::Unlocked { reader, passkeys, retries }
+                    let retries = self.session(&device_id).and_then(|s| s.authenticator.pin_retries()).ok();
+                    Event::Unlocked { device_id, passkeys, retries }
                 }
-                Err(error) => self.failed(reader, Operation::Unlock, error),
+                Err(error) => self.failed(device_id, Operation::Unlock, error),
             }),
-            Request::Lock(reader) => {
-                if let Some(session) = self.sessions.get_mut(&reader) {
+            Request::Lock(device_id) => {
+                if let Some(session) = self.sessions.get_mut(&device_id) {
                     session.token = None;
                 }
                 None
             }
-            Request::Close(reader) => {
-                self.sessions.remove(&reader);
+            Request::Close(device_id) => {
+                self.sessions.remove(&device_id);
                 None
             }
             Request::ChangePin(change) => {
-                let PinChange { reader, current, new } = change.into_inner();
-                let result = self.change_pin(&reader, current, new);
+                let PinChange { device_id, current, new } = change.into_inner();
+                let result = self.change_pin(&device_id, current, new);
                 Some(match result {
-                    Ok((info, retries)) => Event::PinChanged { reader, info: Box::new(info), retries },
-                    Err(error) => self.failed(reader, Operation::ChangePin, error),
+                    Ok((info, retries)) => Event::PinChanged { device_id, info: Box::new(info), retries },
+                    Err(error) => self.failed(device_id, Operation::ChangePin, error),
                 })
             }
             Request::Delete { deletion, pin } => Some(self.delete(deletion, pin)),
         }
     }
 
-    fn open(&mut self, reader: &CString) -> Result<(AuthenticatorInfo, Option<PinRetries>), Error> {
-        self.sessions.remove(reader);
-        let transport = PcscTransport::connect(reader)?;
+    fn open(&mut self, device_id: &DeviceId) -> Result<(AuthenticatorInfo, Option<PinRetries>), Error> {
+        self.sessions.remove(device_id);
+        let transport: Box<dyn Transport + Send> = match device_id {
+            DeviceId::Pcsc(reader) => Box::new(PcscTransport::connect(reader)?),
+            DeviceId::Hid(path) => Box::new(HidTransport::open(path)?),
+        };
         let mut authenticator = Authenticator::new(transport)?;
         let info = authenticator.info().clone();
         let retries = if info.supports_pin() { authenticator.pin_retries().ok() } else { None };
-        self.sessions.insert(reader.clone(), Session { authenticator, token: None });
+        self.sessions.insert(device_id.clone(), Session { authenticator, token: None });
         Ok((info, retries))
     }
 
     fn change_pin(
         &mut self,
-        reader: &CString,
+        device_id: &DeviceId,
         current: Option<Pin>,
         new: Pin,
     ) -> Result<(AuthenticatorInfo, Option<PinRetries>), Error> {
-        let session = self.session(reader)?;
+        let session = self.session(device_id)?;
         // Every token dies with the old PIN.
         session.token = None;
         let authenticator = &mut session.authenticator;
@@ -284,9 +318,9 @@ impl Worker {
     }
 
     fn delete(&mut self, deletion: Confirmed<Deletion>, pin: Option<Pin>) -> Event {
-        let reader = deletion.get().reader.clone();
+        let device_id = deletion.get().device_id.clone();
         let with_pin = pin.is_some();
-        let result = self.session(&reader).and_then(|session| {
+        let result = self.session(&device_id).and_then(|session| {
             if let Some(pin) = pin {
                 session.token = None;
                 let token = session.authenticator.pin_token(&pin, Permissions::CREDENTIAL_MANAGEMENT);
@@ -299,31 +333,31 @@ impl Worker {
             session.authenticator.delete_credential(token, &deletion.get().credential)
         });
         match result {
-            Ok(()) => Event::Deleted { reader, credential: deletion.into_inner().credential },
+            Ok(()) => Event::Deleted { device_id, credential: deletion.into_inner().credential },
             Err(error) => {
                 let refused_pin = with_pin
                     && matches!(error.status(), Some(Status::PinInvalid | Status::PinBlocked | Status::PinAuthBlocked));
                 let spent_token = !with_pin && error.status() == Some(Status::PinAuthInvalid);
                 if refused_pin || spent_token {
-                    let session = self.sessions.get_mut(&reader);
+                    let session = self.sessions.get_mut(&device_id);
                     let retries = session.and_then(|s| {
                         s.token = None;
                         s.authenticator.pin_retries().ok()
                     });
                     Event::DeleteNeedsPin { deletion, error: refused_pin.then_some(error), retries }
                 } else {
-                    self.failed(reader, Operation::Delete, error)
+                    self.failed(device_id, Operation::Delete, error)
                 }
             }
         }
     }
 
-    fn session(&mut self, reader: &CString) -> Result<&mut Session, Error> {
-        self.sessions.get_mut(reader).ok_or(Error::Transport(TransportError::Removed))
+    fn session(&mut self, device_id: &DeviceId) -> Result<&mut Session, Error> {
+        self.sessions.get_mut(device_id).ok_or(Error::Transport(TransportError::Removed))
     }
 
-    fn unlock(&mut self, reader: &CString, pin: Pin) -> Result<Passkeys, Error> {
-        let session = self.session(reader)?;
+    fn unlock(&mut self, device_id: &DeviceId, pin: Pin) -> Result<Passkeys, Error> {
+        let session = self.session(device_id)?;
         session.token = None;
         let token = session.authenticator.pin_token(&pin, Permissions::CREDENTIAL_MANAGEMENT);
         drop(pin);
@@ -340,12 +374,12 @@ impl Worker {
     }
 
     /// Builds a failure event, after forgetting what the error invalidated.
-    fn failed(&mut self, reader: CString, operation: Operation, error: Error) -> Event {
-        if let Some(session) = self.sessions.get_mut(&reader) {
+    fn failed(&mut self, device_id: DeviceId, operation: Operation, error: Error) -> Event {
+        if let Some(session) = self.sessions.get_mut(&device_id) {
             session.token = None;
         }
         if let Error::Transport(TransportError::Removed | TransportError::NotFido) = error {
-            self.sessions.remove(&reader);
+            self.sessions.remove(&device_id);
         }
         if let Error::Transport(TransportError::ServiceUnavailable) = error {
             self.sessions.clear();
@@ -354,11 +388,11 @@ impl Worker {
         // interface must show before the next attempt.
         let retries = match (operation, error.status()) {
             (Operation::Unlock | Operation::ChangePin, Some(_)) => {
-                self.sessions.get_mut(&reader).and_then(|s| s.authenticator.pin_retries().ok())
+                self.sessions.get_mut(&device_id).and_then(|s| s.authenticator.pin_retries().ok())
             }
             _ => None,
         };
         log::debug!("{operation:?} failed: {error}");
-        Event::Failed { reader, operation, error, retries }
+        Event::Failed { device_id, operation, error, retries }
     }
 }

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::ffi::CString;
 use std::rc::Rc;
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
+use ctap2::hid::HidDevice;
 use ctap2::pcsc::Reader;
 use ctap2::{AuthenticatorInfo, CredentialId, PinRetries};
 use gtk::{gio, glib};
@@ -12,16 +12,19 @@ use gtk::{gio, glib};
 use crate::change_pin_dialog::ChangePinDialog;
 use crate::config::APP_ID;
 use crate::confirm::{self, Confirmed, Deletion, PinChange, Question};
+use crate::device::DeviceId;
 use crate::format;
 use crate::i18n::gettext;
 use crate::pin_dialog::{PinDialog, Purpose};
 use crate::service::{Event, Operation, Passkeys, Request, Service};
 
-/// A card in a reader, as the window knows it.
+/// A security key, as the window knows it.
 struct Device {
-    reader: CString,
+    device_id: DeviceId,
+    /// The name shown for it.
+    title: String,
+    /// The answer to reset of a card; empty for USB keys.
     atr: Vec<u8>,
-    contactless: bool,
     /// Whether another application held the card exclusively, as of the
     /// last reader event.
     exclusive: bool,
@@ -104,19 +107,19 @@ mod imp {
         pub settings: OnceCell<gio::Settings>,
         pub service: RefCell<Option<Service>>,
         pub(super) devices: RefCell<Vec<Device>>,
-        pub selected: RefCell<Option<CString>>,
+        pub selected: RefCell<Option<DeviceId>>,
         pub service_unavailable: Cell<bool>,
-        /// The open PIN dialog and the reader it unlocks.
-        pub pin_dialog: RefCell<Option<(CString, Rc<PinDialog>)>>,
-        /// The reader whose passkeys are on screen, if any.
-        pub unlocked: RefCell<Option<CString>>,
+        /// The open PIN dialog and the device it is for.
+        pub pin_dialog: RefCell<Option<(DeviceId, Rc<PinDialog>)>>,
+        /// The device whose passkeys are on screen, if any.
+        pub unlocked: RefCell<Option<DeviceId>>,
         pub passkey_groups: RefCell<Vec<adw::PreferencesGroup>>,
         pub(super) passkey_rows: RefCell<Vec<PasskeyRow>>,
         /// Room left for passkeys, as last reported. Deleting only adds
         /// room, so it stays a valid lower bound.
         pub room: Cell<Option<u64>>,
-        /// The open set-or-change PIN dialog and its reader.
-        pub change_dialog: RefCell<Option<(CString, Rc<ChangePinDialog>)>>,
+        /// The open set-or-change PIN dialog and its device.
+        pub change_dialog: RefCell<Option<(DeviceId, Rc<ChangePinDialog>)>>,
         /// An approved deletion waiting for the PIN.
         pub pending_deletion: RefCell<Option<Confirmed<Deletion>>>,
     }
@@ -244,34 +247,35 @@ impl SesameWindow {
     fn handle(&self, event: Event) {
         match event {
             Event::Readers(readers) => self.update_readers(readers),
+            Event::HidDevices(keys) => self.update_hid(keys),
             Event::ServiceUnavailable => self.service_unavailable(),
-            Event::Opened { reader, info, retries } => {
-                self.set_state(&reader, DeviceState::Ready { info, retries });
+            Event::Opened { device_id, info, retries } => {
+                self.set_state(&device_id, DeviceState::Ready { info, retries });
             }
-            Event::Retries { reader, retries } => {
-                self.set_retries(&reader, Some(retries));
-                if let Some(dialog) = self.pin_dialog_for(&reader) {
+            Event::Retries { device_id, retries } => {
+                self.set_retries(&device_id, Some(retries));
+                if let Some(dialog) = self.pin_dialog_for(&device_id) {
                     dialog.set_retries(Some(retries));
                 }
-                if let Some(dialog) = self.change_dialog_for(&reader) {
+                if let Some(dialog) = self.change_dialog_for(&device_id) {
                     dialog.set_retries(Some(retries));
                 }
             }
-            Event::PinChanged { reader, info, retries } => {
+            Event::PinChanged { device_id, info, retries } => {
                 self.set_writing(false);
                 let was_set = matches!(
-                    self.imp().devices.borrow().iter().find(|d| d.reader == reader).map(|d| &d.state),
+                    self.imp().devices.borrow().iter().find(|d| d.device_id == device_id).map(|d| &d.state),
                     Some(DeviceState::Ready { info, .. }) if info.pin_is_set()
                 );
-                if let Some(dialog) = self.change_dialog_for(&reader) {
+                if let Some(dialog) = self.change_dialog_for(&device_id) {
                     dialog.close();
                 }
-                self.set_state(&reader, DeviceState::Ready { info, retries });
+                self.set_state(&device_id, DeviceState::Ready { info, retries });
                 self.toast(&if was_set { gettext("PIN changed") } else { gettext("PIN set") });
             }
-            Event::Deleted { reader, credential } => {
+            Event::Deleted { device_id, credential } => {
                 self.set_writing(false);
-                if let Some(dialog) = self.pin_dialog_for(&reader) {
+                if let Some(dialog) = self.pin_dialog_for(&device_id) {
                     dialog.close();
                 }
                 self.remove_passkey(&credential);
@@ -279,48 +283,48 @@ impl SesameWindow {
             }
             Event::DeleteNeedsPin { deletion, error, retries } => {
                 self.set_writing(false);
-                let reader = deletion.get().reader.clone();
+                let device_id = deletion.get().device_id.clone();
                 if retries.is_some() {
-                    self.set_retries(&reader, retries);
+                    self.set_retries(&device_id, retries);
                 }
                 self.imp().pending_deletion.replace(Some(deletion));
-                match (self.pin_dialog_for(&reader), error) {
+                match (self.pin_dialog_for(&device_id), error) {
                     (Some(dialog), Some(error)) => dialog.fail(&format::error(&error), retries),
                     (Some(dialog), None) => dialog.set_retries(retries),
-                    (None, _) => self.ask_for_pin_to_delete(&reader, retries),
+                    (None, _) => self.ask_for_pin_to_delete(&device_id, retries),
                 }
             }
-            Event::Unlocked { reader, passkeys, retries } => {
+            Event::Unlocked { device_id, passkeys, retries } => {
                 if retries.is_some() {
-                    self.set_retries(&reader, retries);
+                    self.set_retries(&device_id, retries);
                 }
-                self.show_passkeys(reader, passkeys);
+                self.show_passkeys(device_id, passkeys);
             }
-            Event::Failed { reader, operation, error, retries } => {
+            Event::Failed { device_id, operation, error, retries } => {
                 let message = format::error(&error);
                 if retries.is_some() {
-                    self.set_retries(&reader, retries);
+                    self.set_retries(&device_id, retries);
                 }
                 match operation {
-                    Operation::Open => self.set_state(&reader, DeviceState::Failed { message }),
+                    Operation::Open => self.set_state(&device_id, DeviceState::Failed { message }),
                     Operation::ChangePin => {
                         self.set_writing(false);
-                        match self.change_dialog_for(&reader) {
+                        match self.change_dialog_for(&device_id) {
                             Some(dialog) => dialog.fail(&message, retries),
                             None => self.toast(&message),
                         }
                     }
                     Operation::Delete => {
                         self.set_writing(false);
-                        if let Some(dialog) = self.pin_dialog_for(&reader) {
+                        if let Some(dialog) = self.pin_dialog_for(&device_id) {
                             dialog.close();
                         }
                         self.toast(&message);
                     }
                     Operation::Retries | Operation::Unlock => {
-                        if let Some(dialog) = self.change_dialog_for(&reader) {
+                        if let Some(dialog) = self.change_dialog_for(&device_id) {
                             dialog.fail(&message, retries);
-                        } else if let Some(dialog) = self.pin_dialog_for(&reader) {
+                        } else if let Some(dialog) = self.pin_dialog_for(&device_id) {
                             dialog.fail(&message, retries);
                         } else {
                             self.toast(&message);
@@ -331,35 +335,36 @@ impl SesameWindow {
         }
     }
 
-    /// Follows cards as they come and go.
+    /// Follows cards in PC/SC readers as they come and go.
     fn update_readers(&self, readers: Vec<Reader>) {
         let imp = self.imp();
         if imp.service_unavailable.replace(false) {
             imp.empty_page.set_title(&gettext("No Security Key"));
             imp.empty_page
-                .set_description(Some(&gettext("Insert your card into the reader, or place it on the contactless area.")));
+                .set_description(Some(&gettext("Plug in your security key, insert your card into the reader, or place it on the contactless area.")));
         }
 
         let cards: Vec<_> = readers
             .into_iter()
-            .filter_map(|reader| Some((reader.name, reader.card?)))
+            .filter_map(|reader| Some((DeviceId::Pcsc(reader.name), reader.card?)))
             .collect();
 
         // Forget cards that were removed, or replaced by another one.
-        let gone: Vec<CString> = imp
+        let gone: Vec<DeviceId> = imp
             .devices
             .borrow()
             .iter()
-            .filter(|d| !cards.iter().any(|(name, card)| *name == d.reader && card.atr == d.atr))
-            .map(|d| d.reader.clone())
+            .filter(|d| matches!(d.device_id, DeviceId::Pcsc(_)))
+            .filter(|d| !cards.iter().any(|(id, card)| *id == d.device_id && card.atr == d.atr))
+            .map(|d| d.device_id.clone())
             .collect();
-        for reader in gone {
-            self.remove_device(&reader);
+        for device_id in gone {
+            self.remove_device(&device_id);
         }
 
-        for (reader, card) in cards {
+        for (device_id, card) in cards {
             let mut reopen = false;
-            let known = imp.devices.borrow_mut().iter_mut().find(|d| d.reader == reader).map(|device| {
+            let known = imp.devices.borrow_mut().iter_mut().find(|d| d.device_id == device_id).map(|device| {
                 // Read the card again once another application lets go of
                 // it, if that is what stopped us. Only on that transition:
                 // our own connection also produces reader events.
@@ -371,61 +376,107 @@ impl SesameWindow {
                 device.exclusive = card.exclusive;
             });
             if reopen {
-                self.send(Request::Open(reader));
+                self.send(Request::Open(device_id));
+            } else if known.is_none() {
+                self.add_device(Device {
+                    device_id,
+                    title: format::device_title(card.contactless),
+                    atr: card.atr,
+                    exclusive: card.exclusive,
+                    row: adw::ActionRow::new(),
+                    state: DeviceState::Opening,
+                });
+            }
+        }
+        self.select_first();
+        self.show_selected();
+    }
+
+    /// Follows USB security keys as they come and go.
+    fn update_hid(&self, keys: Vec<HidDevice>) {
+        let imp = self.imp();
+        let gone: Vec<DeviceId> = imp
+            .devices
+            .borrow()
+            .iter()
+            .filter(|d| match &d.device_id {
+                DeviceId::Hid(path) => !keys.iter().any(|key| key.path == *path),
+                DeviceId::Pcsc(_) => false,
+            })
+            .map(|d| d.device_id.clone())
+            .collect();
+        for device_id in gone {
+            self.remove_device(&device_id);
+        }
+        for key in keys {
+            let device_id = DeviceId::Hid(key.path);
+            if imp.devices.borrow().iter().any(|d| d.device_id == device_id) {
                 continue;
             }
-            if known.is_some() {
-                continue;
-            }
-            let row = adw::ActionRow::builder()
-                .title(format::device_title(card.contactless))
-                .subtitle(gettext("Reading…"))
-                .use_markup(false)
-                .activatable(true)
-                .build();
-            row.add_prefix(&gtk::Image::from_icon_name("smartcard-symbolic"));
-            imp.device_list.append(&row);
-            imp.devices.borrow_mut().push(Device {
-                reader: reader.clone(),
-                atr: card.atr,
-                contactless: card.contactless,
-                exclusive: card.exclusive,
-                row,
+            let title = if key.name.trim().is_empty() { gettext("USB Security Key") } else { key.name };
+            self.add_device(Device {
+                device_id,
+                title,
+                atr: Vec::new(),
+                exclusive: false,
+                row: adw::ActionRow::new(),
                 state: DeviceState::Opening,
             });
-            self.send(Request::Open(reader));
         }
+        self.select_first();
+        self.show_selected();
+    }
 
-        // On a wide window, show the first card rather than nothing.
+    /// Lists a new device and starts reading it.
+    fn add_device(&self, device: Device) {
+        let imp = self.imp();
+        let row = &device.row;
+        row.set_title(&device.title);
+        row.set_subtitle(&gettext("Reading…"));
+        row.set_use_markup(false);
+        row.set_activatable(true);
+        let icon = match device.device_id {
+            DeviceId::Pcsc(_) => "smartcard-symbolic",
+            DeviceId::Hid(_) => "media-removable-symbolic",
+        };
+        row.add_prefix(&gtk::Image::from_icon_name(icon));
+        imp.device_list.append(row);
+        let device_id = device.device_id.clone();
+        imp.devices.borrow_mut().push(device);
+        self.send(Request::Open(device_id));
+    }
+
+    /// On a wide window, shows the first device rather than nothing.
+    fn select_first(&self) {
+        let imp = self.imp();
         if imp.device_list.selected_row().is_none() && !imp.split_view.is_collapsed() {
             let first = imp.devices.borrow().first().map(|d| d.row.clone());
             if let Some(row) = first {
                 imp.device_list.select_row(Some(&row));
             }
         }
-        self.show_selected();
     }
 
-    fn remove_device(&self, reader: &CString) {
+    fn remove_device(&self, device_id: &DeviceId) {
         let imp = self.imp();
-        let Some(index) = imp.devices.borrow().iter().position(|d| d.reader == *reader) else {
+        let Some(index) = imp.devices.borrow().iter().position(|d| d.device_id == *device_id) else {
             return;
         };
         let device = imp.devices.borrow_mut().remove(index);
         imp.device_list.remove(&device.row);
-        self.send(Request::Close(reader.clone()));
+        self.send(Request::Close(device_id.clone()));
 
-        if let Some(dialog) = self.pin_dialog_for(reader) {
+        if let Some(dialog) = self.pin_dialog_for(device_id) {
             dialog.close();
         }
-        if let Some(dialog) = self.change_dialog_for(reader) {
+        if let Some(dialog) = self.change_dialog_for(device_id) {
             dialog.close();
         }
-        if imp.unlocked.borrow().as_ref() == Some(reader) {
+        if imp.unlocked.borrow().as_ref() == Some(device_id) {
             imp.device_view.pop_to_tag("overview");
             self.toast(&gettext("The security key was removed. Its passkeys are no longer shown."));
         }
-        if imp.selected.borrow().as_ref() == Some(reader) {
+        if imp.selected.borrow().as_ref() == Some(device_id) {
             imp.selected.replace(None);
         }
     }
@@ -433,9 +484,16 @@ impl SesameWindow {
     fn service_unavailable(&self) {
         let imp = self.imp();
         imp.service_unavailable.set(true);
-        let readers: Vec<_> = imp.devices.borrow().iter().map(|d| d.reader.clone()).collect();
-        for reader in readers {
-            self.remove_device(&reader);
+        // Only cards depend on pcscd; USB keys stay.
+        let cards: Vec<_> = imp
+            .devices
+            .borrow()
+            .iter()
+            .filter(|d| matches!(d.device_id, DeviceId::Pcsc(_)))
+            .map(|d| d.device_id.clone())
+            .collect();
+        for device_id in cards {
+            self.remove_device(&device_id);
         }
         imp.empty_page.set_title(&gettext("Smart Card Service Unavailable"));
         imp.empty_page.set_description(Some(&gettext(
@@ -446,26 +504,26 @@ impl SesameWindow {
 
     fn select_row(&self, row: Option<&gtk::ListBoxRow>) {
         let imp = self.imp();
-        let reader = row.and_then(|row| {
+        let device_id = row.and_then(|row| {
             imp.devices
                 .borrow()
                 .iter()
                 .find(|d| d.row.upcast_ref::<gtk::ListBoxRow>() == row)
-                .map(|d| d.reader.clone())
+                .map(|d| d.device_id.clone())
         });
-        if *imp.selected.borrow() != reader {
+        if *imp.selected.borrow() != device_id {
             imp.device_view.pop_to_tag("overview");
-            imp.selected.replace(reader.clone());
+            imp.selected.replace(device_id.clone());
         }
         self.show_selected();
-        if reader.is_some() && imp.split_view.is_collapsed() {
+        if device_id.is_some() && imp.split_view.is_collapsed() {
             imp.split_view.set_show_content(true);
         }
     }
 
-    fn set_state(&self, reader: &CString, state: DeviceState) {
+    fn set_state(&self, device_id: &DeviceId, state: DeviceState) {
         let imp = self.imp();
-        if let Some(device) = imp.devices.borrow_mut().iter_mut().find(|d| d.reader == *reader) {
+        if let Some(device) = imp.devices.borrow_mut().iter_mut().find(|d| d.device_id == *device_id) {
             device.state = state;
             device.row.set_subtitle(&match &device.state {
                 DeviceState::Opening => gettext("Reading…"),
@@ -476,9 +534,9 @@ impl SesameWindow {
         self.show_selected();
     }
 
-    fn set_retries(&self, reader: &CString, new: Option<PinRetries>) {
+    fn set_retries(&self, device_id: &DeviceId, new: Option<PinRetries>) {
         let imp = self.imp();
-        if let Some(device) = imp.devices.borrow_mut().iter_mut().find(|d| d.reader == *reader)
+        if let Some(device) = imp.devices.borrow_mut().iter_mut().find(|d| d.device_id == *device_id)
             && let DeviceState::Ready { retries, .. } = &mut device.state
         {
             *retries = new;
@@ -491,13 +549,13 @@ impl SesameWindow {
         let imp = self.imp();
         let devices = imp.devices.borrow();
         let selected = imp.selected.borrow();
-        let device = selected.as_ref().and_then(|r| devices.iter().find(|d| d.reader == *r));
+        let device = selected.as_ref().and_then(|r| devices.iter().find(|d| d.device_id == *r));
         let Some(device) = device else {
             imp.overview_page.set_title(&gettext("Security Key"));
             imp.overview_stack.set_visible_child_name("empty");
             return;
         };
-        imp.overview_page.set_title(&format::device_title(device.contactless));
+        imp.overview_page.set_title(&device.title);
         match &device.state {
             DeviceState::Opening => imp.overview_stack.set_visible_child_name("loading"),
             DeviceState::Failed { message } => {
@@ -543,12 +601,12 @@ impl SesameWindow {
         set(&imp.extensions_row, Some(info.extensions.join(", ")));
         set(&imp.aaguid_row, Some(format::aaguid(info)));
         set(&imp.firmware_row, info.firmware_version.map(|v| v.to_string()));
-        set(&imp.reader_row, Some(format::reader_name(&device.reader)));
+        set(&imp.reader_row, Some(format::connection(&device.device_id)));
     }
 
-    fn pin_dialog_for(&self, reader: &CString) -> Option<Rc<PinDialog>> {
+    fn pin_dialog_for(&self, device_id: &DeviceId) -> Option<Rc<PinDialog>> {
         match &*self.imp().pin_dialog.borrow() {
-            Some((r, dialog)) if r == reader => Some(dialog.clone()),
+            Some((r, dialog)) if r == device_id => Some(dialog.clone()),
             _ => None,
         }
     }
@@ -557,13 +615,13 @@ impl SesameWindow {
     /// read again first, so the count shown is current.
     fn ask_for_pin(&self) {
         let imp = self.imp();
-        let Some(reader) = imp.selected.borrow().clone() else { return };
+        let Some(device_id) = imp.selected.borrow().clone() else { return };
         let dialog = PinDialog::new(Purpose::Unlock, glib::clone!(
             #[weak(rename_to = window)]
             self,
             #[strong]
-            reader,
-            move |pin| window.send(Request::Unlock { reader: reader.clone(), pin })
+            device_id,
+            move |pin| window.send(Request::Unlock { device_id: device_id.clone(), pin })
         ));
         dialog.connect_closed(glib::clone!(
             #[weak(rename_to = window)]
@@ -572,16 +630,16 @@ impl SesameWindow {
                 window.imp().pin_dialog.take();
             }
         ));
-        imp.pin_dialog.replace(Some((reader.clone(), dialog.clone())));
+        imp.pin_dialog.replace(Some((device_id.clone(), dialog.clone())));
         dialog.present(self);
-        self.send(Request::Retries(reader));
+        self.send(Request::Retries(device_id));
     }
 
-    fn show_passkeys(&self, reader: CString, passkeys: Passkeys) {
+    fn show_passkeys(&self, device_id: DeviceId, passkeys: Passkeys) {
         let imp = self.imp();
         // The dialog was cancelled while the card was busy: drop the token.
-        let Some(dialog) = self.pin_dialog_for(&reader) else {
-            self.send(Request::Lock(reader));
+        let Some(dialog) = self.pin_dialog_for(&device_id) else {
+            self.send(Request::Lock(device_id));
             return;
         };
         dialog.close();
@@ -636,14 +694,14 @@ impl SesameWindow {
                     #[weak(rename_to = window)]
                     self,
                     #[strong]
-                    reader,
+                    device_id,
                     #[strong]
                     id,
                     #[strong]
                     site,
                     #[strong]
                     account,
-                    move |_| window.confirm_deletion(&reader, &id, &site, &account)
+                    move |_| window.confirm_deletion(&device_id, &id, &site, &account)
                 ));
                 row.add_suffix(&delete);
                 group.add(&row);
@@ -655,7 +713,7 @@ impl SesameWindow {
         imp.passkey_groups.replace(groups);
         imp.passkey_rows.replace(rows);
         self.update_passkeys_summary();
-        imp.unlocked.replace(Some(reader));
+        imp.unlocked.replace(Some(device_id));
         if imp.device_view.visible_page().as_ref() != Some(&*imp.passkeys_nav_page) {
             imp.device_view.push_by_tag("passkeys");
         }
@@ -686,13 +744,13 @@ impl SesameWindow {
         let imp = self.imp();
         self.clear_passkeys();
         imp.pending_deletion.take();
-        if let Some(reader) = imp.unlocked.take() {
-            self.send(Request::Lock(reader));
+        if let Some(device_id) = imp.unlocked.take() {
+            self.send(Request::Lock(device_id));
         }
     }
 
     /// Asks whether to delete a passkey, and sends the deletion if so.
-    fn confirm_deletion(&self, reader: &CString, credential: &CredentialId, site: &str, account: &str) {
+    fn confirm_deletion(&self, device_id: &DeviceId, credential: &CredentialId, site: &str, account: &str) {
         let question = Question {
             heading: gettext("Delete Passkey?"),
             body: gettext(
@@ -704,7 +762,7 @@ impl SesameWindow {
             action: gettext("_Delete"),
             destructive: true,
         };
-        let deletion = Deletion { reader: reader.clone(), credential: credential.clone() };
+        let deletion = Deletion { device_id: device_id.clone(), credential: credential.clone() };
         confirm::ask(
             self,
             question,
@@ -721,7 +779,7 @@ impl SesameWindow {
     }
 
     /// Asks for the PIN to finish an approved deletion.
-    fn ask_for_pin_to_delete(&self, reader: &CString, retries: Option<PinRetries>) {
+    fn ask_for_pin_to_delete(&self, device_id: &DeviceId, retries: Option<PinRetries>) {
         let imp = self.imp();
         let dialog = PinDialog::new(
             Purpose::Delete,
@@ -746,7 +804,7 @@ impl SesameWindow {
             }
         ));
         dialog.set_retries(retries);
-        imp.pin_dialog.replace(Some((reader.clone(), dialog.clone())));
+        imp.pin_dialog.replace(Some((device_id.clone(), dialog.clone())));
         dialog.present(self);
     }
 
@@ -768,9 +826,9 @@ impl SesameWindow {
         self.update_passkeys_summary();
     }
 
-    fn change_dialog_for(&self, reader: &CString) -> Option<Rc<ChangePinDialog>> {
+    fn change_dialog_for(&self, device_id: &DeviceId) -> Option<Rc<ChangePinDialog>> {
         match &*self.imp().change_dialog.borrow() {
-            Some((r, dialog)) if r == reader => Some(dialog.clone()),
+            Some((r, dialog)) if r == device_id => Some(dialog.clone()),
             _ => None,
         }
     }
@@ -778,8 +836,8 @@ impl SesameWindow {
     /// Opens the dialog that sets or changes the PIN of the selected card.
     fn ask_for_new_pin(&self) {
         let imp = self.imp();
-        let Some(reader) = imp.selected.borrow().clone() else { return };
-        let (changing, min_length) = match imp.devices.borrow().iter().find(|d| d.reader == reader) {
+        let Some(device_id) = imp.selected.borrow().clone() else { return };
+        let (changing, min_length) = match imp.devices.borrow().iter().find(|d| d.device_id == device_id) {
             Some(Device { state: DeviceState::Ready { info, .. }, .. }) => (info.pin_is_set(), info.min_pin_length()),
             _ => return,
         };
@@ -790,8 +848,8 @@ impl SesameWindow {
                 #[weak(rename_to = window)]
                 self,
                 #[strong]
-                reader,
-                move |current, new| window.confirm_pin_change(PinChange { reader: reader.clone(), current, new })
+                device_id,
+                move |current, new| window.confirm_pin_change(PinChange { device_id: device_id.clone(), current, new })
             ),
         );
         dialog.connect_closed(glib::clone!(
@@ -801,10 +859,10 @@ impl SesameWindow {
                 window.imp().change_dialog.take();
             }
         ));
-        imp.change_dialog.replace(Some((reader.clone(), dialog.clone())));
+        imp.change_dialog.replace(Some((device_id.clone(), dialog.clone())));
         dialog.present(self);
         if changing {
-            self.send(Request::Retries(reader));
+            self.send(Request::Retries(device_id));
         }
     }
 
@@ -835,7 +893,7 @@ impl SesameWindow {
             #[weak(rename_to = window)]
             self,
             move |change: Confirmed<PinChange>| {
-                if let Some(dialog) = window.change_dialog_for(&change.get().reader) {
+                if let Some(dialog) = window.change_dialog_for(&change.get().device_id) {
                     dialog.set_busy();
                 }
                 window.set_writing(true);

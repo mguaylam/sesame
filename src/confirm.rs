@@ -8,11 +8,11 @@
 //! carries.
 
 use std::cell::RefCell;
-use std::ffi::CString;
 
 use adw::prelude::*;
 use ctap2::{CredentialId, Pin};
 
+use crate::device::DeviceId;
 use crate::i18n::gettext;
 
 /// A write the user approved. It cannot be built outside this module.
@@ -30,14 +30,14 @@ impl<W> Confirmed<W> {
 
 /// Setting the first PIN (`current` is `None`) or changing it.
 pub struct PinChange {
-    pub reader: CString,
+    pub device_id: DeviceId,
     pub current: Option<Pin>,
     pub new: Pin,
 }
 
 /// Deleting one passkey.
 pub struct Deletion {
-    pub reader: CString,
+    pub device_id: DeviceId,
     pub credential: CredentialId,
 }
 
