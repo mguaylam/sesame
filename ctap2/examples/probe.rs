@@ -22,8 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let atr: String = card.atr.iter().map(|b| format!("{b:02X}")).collect();
         println!("  ATR {atr}{}", if card.contactless { " (contactless)" } else { "" });
 
-        let context = pcsc::Context::establish(pcsc::Scope::User)?;
-        let authenticator = PcscTransport::connect(&context, &reader.name)
+        let authenticator = PcscTransport::connect(&reader.name)
             .map_err(ctap2::Error::from)
             .and_then(Authenticator::new);
         let mut authenticator = match authenticator {

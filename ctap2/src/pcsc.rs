@@ -34,7 +34,9 @@ pub struct PcscTransport {
 
 impl PcscTransport {
     /// Connects to the card in `reader`.
-    pub fn connect(context: &Context, reader: &CStr) -> Result<Self, TransportError> {
+    pub fn connect(reader: &CStr) -> Result<Self, TransportError> {
+        // The card keeps the context alive for as long as it needs it.
+        let context = Context::establish(Scope::User).map_err(map_error)?;
         let card = context
             .connect(reader, ShareMode::Shared, Protocols::ANY)
             .map_err(map_error)?;
