@@ -105,6 +105,8 @@ pub struct Permissions(u8);
 impl Permissions {
     /// `cm`: list, update and delete discoverable credentials.
     pub const CREDENTIAL_MANAGEMENT: Self = Self(0x04);
+    /// `acfg`: change the authenticator's settings.
+    pub const AUTHENTICATOR_CONFIG: Self = Self(0x20);
 
     /// The permission bits as sent to the authenticator.
     pub fn bits(self) -> u8 {
