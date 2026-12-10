@@ -5,9 +5,10 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: sesame\n"
-"PO-Revision-Date: 2026-12-10 00:30-0500\n"
-"Last-Translator: Michaël Guay-Lambert\n"
 "Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-10 00:49-0500\n"
+"PO-Revision-Date: 2026-12-10 00:55-0500\n"
+"Last-Translator: Michaël Guay-Lambert\n"
 "Language-Team: French\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
@@ -26,17 +27,18 @@ msgstr "Gérez le PIN et les passkeys de vos clés de sécurité"
 #. Translators: search terms for this application. Keep the semicolons.
 #: data/io.github.mguaylam.Sesame.desktop.in:5
 msgid "FIDO2;FIDO;passkey;WebAuthn;security key;smart card;PIN;"
-msgstr "FIDO2;FIDO;passkey;clé d’accès;WebAuthn;clé de sécurité;carte à puce;PIN;"
+msgstr ""
+"FIDO2;FIDO;passkey;clé d’accès;WebAuthn;clé de sécurité;carte à puce;PIN;"
 
-#: data/io.github.mguaylam.Sesame.gschema.xml:5
+#: data/io.github.mguaylam.Sesame.gschema.xml:6
 msgid "Window width"
 msgstr "Largeur de la fenêtre"
 
-#: data/io.github.mguaylam.Sesame.gschema.xml:9
+#: data/io.github.mguaylam.Sesame.gschema.xml:10
 msgid "Window height"
 msgstr "Hauteur de la fenêtre"
 
-#: data/io.github.mguaylam.Sesame.gschema.xml:13
+#: data/io.github.mguaylam.Sesame.gschema.xml:14
 msgid "Whether the window is maximized"
 msgstr "Si la fenêtre est maximisée"
 
@@ -62,23 +64,73 @@ msgstr ""
 "Chaque modification d’une clé demande d’abord une confirmation, et le PIN "
 "n’est jamais conservé."
 
-#: data/ui/window.blp:30
+#: data/ui/window.blp:33
 msgid "Main Menu"
 msgstr "Menu principal"
 
-#: data/ui/window.blp:51
+#: data/ui/window.blp:53 data/ui/window.blp:59 src/window.rs:382
 msgid "Security Key"
 msgstr "Clé de sécurité"
 
-#: data/ui/window.blp:60
+#: data/ui/window.blp:74 src/window.rs:245
 msgid "No Security Key"
 msgstr "Aucune clé de sécurité"
 
-#: data/ui/window.blp:61
+#: data/ui/window.blp:75 src/window.rs:247
 msgid "Insert your card into the reader, or place it on the contactless area."
-msgstr "Insérez votre carte dans le lecteur, ou posez-la sur la zone sans contact."
+msgstr ""
+"Insérez votre carte dans le lecteur, ou posez-la sur la zone sans contact."
 
-#: data/ui/window.blp:72
+#: data/ui/window.blp:103 data/ui/window.blp:106 src/pin_dialog.rs:50
+msgid "PIN"
+msgstr "PIN"
+
+#: data/ui/window.blp:115 data/ui/window.blp:118 data/ui/window.blp:199
+msgid "Passkeys"
+msgstr "Passkeys"
+
+#: data/ui/window.blp:130
+msgid "Information"
+msgstr "Informations"
+
+#: data/ui/window.blp:133
+msgid "Protocols"
+msgstr "Protocoles"
+
+#: data/ui/window.blp:142
+msgid "Room for Passkeys"
+msgstr "Place pour des passkeys"
+
+#: data/ui/window.blp:150
+msgid "Algorithms"
+msgstr "Algorithmes"
+
+#: data/ui/window.blp:158
+msgid "Extensions"
+msgstr "Extensions"
+
+#: data/ui/window.blp:167
+msgid "AAGUID"
+msgstr "AAGUID"
+
+#: data/ui/window.blp:176
+msgid "Firmware"
+msgstr "Micrologiciel"
+
+#: data/ui/window.blp:184
+msgid "Reader"
+msgstr "Lecteur"
+
+#: data/ui/window.blp:218
+msgid "No Passkeys"
+msgstr "Aucune passkey"
+
+#: data/ui/window.blp:219
+msgid "Passkeys that sites save on this key will appear here."
+msgstr ""
+"Les passkeys que les sites enregistrent sur cette clé apparaîtront ici."
+
+#: data/ui/window.blp:234
 msgid "_About Sésame"
 msgstr "À _propos de Sésame"
 
@@ -90,3 +142,188 @@ msgstr "Gérez le PIN et les passkeys de vos clés de sécurité FIDO2"
 #: src/application.rs:82
 msgid "translator-credits"
 msgstr "Michaël Guay-Lambert"
+
+#: src/format.rs:19
+msgid "Contactless Card"
+msgstr "Carte sans contact"
+
+#: src/format.rs:19
+msgid "Smart Card"
+msgstr "Carte à puce"
+
+#: src/format.rs:68
+msgid "Not provided"
+msgstr "Non communiqué"
+
+#: src/format.rs:74
+#, rust-format
+msgid "At least {} more"
+msgid_plural "At least {} more"
+msgstr[0] "Au moins {} de plus"
+msgstr[1] "Au moins {} de plus"
+
+#: src/format.rs:80
+msgid "Not set"
+msgstr "Non défini"
+
+#: src/format.rs:83
+msgid "Blocked"
+msgstr "Bloqué"
+
+#: src/format.rs:84
+msgid "Suspended: remove and insert the card again"
+msgstr "Suspendu : retirez la carte puis réinsérez-la"
+
+#: src/format.rs:85
+#, rust-format
+msgid "Set, {} attempt left"
+msgid_plural "Set, {} attempts left"
+msgstr[0] "Défini, {} essai restant"
+msgstr[1] "Défini, {} essais restants"
+
+#: src/format.rs:86
+msgid "Set"
+msgstr "Défini"
+
+#: src/format.rs:98
+msgid "Wrong PIN."
+msgstr "PIN incorrect."
+
+#: src/format.rs:99 src/pin_dialog.rs:134
+msgid "The PIN is blocked."
+msgstr "Le PIN est bloqué."
+
+#: src/format.rs:101 src/pin_dialog.rs:136
+msgid ""
+"Too many wrong PINs in a row. Remove the card and insert it again to "
+"continue."
+msgstr ""
+"Trop de PIN incorrects d’affilée. Retirez la carte puis réinsérez-la pour "
+"continuer."
+
+#: src/format.rs:103
+msgid "No PIN is set on this key."
+msgstr "Aucun PIN n’est défini sur cette clé."
+
+#: src/format.rs:104
+msgid "The key ended the session. Enter the PIN again."
+msgstr "La clé a mis fin à la session. Saisissez de nouveau le PIN."
+
+#: src/format.rs:105
+msgid "The security key was removed."
+msgstr "La clé de sécurité a été retirée."
+
+#: src/format.rs:107
+msgid "Another application is using the security key. Try again in a moment."
+msgstr ""
+"Une autre application utilise la clé de sécurité. Réessayez dans un instant."
+
+#: src/format.rs:110
+msgid "The smart card service is not available."
+msgstr "Le service de cartes à puce n’est pas disponible."
+
+#: src/format.rs:112
+msgid "This card is not a FIDO security key."
+msgstr "Cette carte n’est pas une clé de sécurité FIDO."
+
+#: src/format.rs:115
+#, rust-format
+msgid "The security key could not complete the request ({})."
+msgstr "La clé de sécurité n’a pas pu traiter la demande ({})."
+
+#: src/pin_dialog.rs:28
+msgid "_Cancel"
+msgstr "_Annuler"
+
+#: src/pin_dialog.rs:30
+msgid "_Unlock"
+msgstr "_Déverrouiller"
+
+#: src/pin_dialog.rs:45
+msgid "Enter the PIN of this security key to show its passkeys."
+msgstr "Saisissez le PIN de cette clé de sécurité pour afficher ses passkeys."
+
+#: src/pin_dialog.rs:88
+msgid "Unlock Passkeys"
+msgstr "Déverrouiller les passkeys"
+
+#: src/pin_dialog.rs:133
+msgid "Reading the attempts left…"
+msgstr "Lecture des essais restants…"
+
+#: src/pin_dialog.rs:141
+#, rust-format
+msgid "{} attempt left"
+msgid_plural "{} attempts left"
+msgstr[0] "{} essai restant"
+msgstr[1] "{} essais restants"
+
+#: src/pin_dialog.rs:191
+msgid "Enter the PIN."
+msgstr "Saisissez le PIN."
+
+#: src/pin_dialog.rs:194
+#, rust-format
+msgid "The PIN has at least {} character."
+msgid_plural "The PIN has at least {} characters."
+msgstr[0] "Le PIN compte au moins {} caractère."
+msgstr[1] "Le PIN compte au moins {} caractères."
+
+#: src/pin_dialog.rs:197
+msgid "This PIN is too long."
+msgstr "Ce PIN est trop long."
+
+#: src/pin_dialog.rs:198
+msgid "This PIN contains a character that is not allowed."
+msgstr "Ce PIN contient un caractère non autorisé."
+
+#: src/window.rs:273 src/window.rs:357
+msgid "Reading…"
+msgstr "Lecture…"
+
+#: src/window.rs:312
+msgid "The security key was removed. Its passkeys are no longer shown."
+msgstr "La clé de sécurité a été retirée. Ses passkeys ne sont plus affichées."
+
+#: src/window.rs:326
+msgid "Smart Card Service Unavailable"
+msgstr "Service de cartes à puce indisponible"
+
+#: src/window.rs:328
+msgid ""
+"Sésame cannot reach pcscd. Check that the pcscd service is installed and "
+"running."
+msgstr ""
+"Sésame ne parvient pas à joindre pcscd. Vérifiez que le service pcscd est "
+"installé et démarré."
+
+#: src/window.rs:390
+msgid "Cannot Read This Card"
+msgstr "Impossible de lire cette carte"
+
+#: src/window.rs:411
+msgid "A PIN is needed to see them"
+msgstr "Un PIN est nécessaire pour les afficher"
+
+#: src/window.rs:413
+msgid "Unlock with the PIN to see them"
+msgstr "Déverrouillez avec le PIN pour les afficher"
+
+#: src/window.rs:415
+msgid "Unavailable until the PIN can be used again"
+msgstr "Indisponible tant que le PIN ne peut pas être utilisé"
+
+#: src/window.rs:475
+#, rust-format
+msgid "{} passkey"
+msgid_plural "{} passkeys"
+msgstr[0] "{} passkey"
+msgstr[1] "{} passkeys"
+
+#: src/window.rs:487
+msgid "Unknown Site"
+msgstr "Site inconnu"
+
+#: src/window.rs:502
+msgid "Unnamed Account"
+msgstr "Compte sans nom"
