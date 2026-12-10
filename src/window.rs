@@ -577,7 +577,10 @@ impl SesameWindow {
                 .clone()
                 .or_else(|| party.name.clone())
                 .unwrap_or_else(|| gettext("Unknown Site"));
-            let group = adw::PreferencesGroup::builder().title(&site).build();
+            // Group titles and descriptions are parsed as markup.
+            let group = adw::PreferencesGroup::builder()
+                .title(glib::markup_escape_text(&site))
+                .build();
             if let Some(name) = party.name.filter(|name| Some(name) != party.id.as_ref()) {
                 group.set_description(Some(&glib::markup_escape_text(&name)));
             }
