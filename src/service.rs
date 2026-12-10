@@ -26,7 +26,9 @@ use ctap2::{
 use iso7816::{PcscCard, openpgp, piv};
 
 use crate::card_pins::{CardApps, CardPinKind};
-use crate::confirm::{CardPinWrite, Confirmed, Deletion, PinChange};
+use iso7816::Secret;
+
+use crate::confirm::{AlwaysUvChange, CardPinWrite, Confirmed, Deletion, PinChange, SignaturePinChange};
 use crate::device::DeviceId;
 
 /// What the interface asks of the worker.
@@ -47,6 +49,10 @@ pub enum Request {
     CardStatus(DeviceId),
     /// Change or unblock an OpenPGP or PIV PIN.
     CardPin(Confirmed<CardPinWrite>),
+    /// Switch alwaysUv with a token obtained from `pin`.
+    SetAlwaysUv { change: Confirmed<AlwaysUvChange>, pin: Pin },
+    /// Switch the OpenPGP signature PIN policy with the admin PIN.
+    SetSignaturePin { change: Confirmed<SignaturePinChange>, admin: Secret },
     /// Disconnect, dropping the PIN token.
     Close(DeviceId),
 }
@@ -81,6 +87,16 @@ pub enum Event {
     /// by an earlier write, or the PIN given was refused (`error`). The
     /// approved deletion comes back, to be sent again with a PIN.
     DeleteNeedsPin { deletion: Confirmed<Deletion>, error: Option<Error>, retries: Option<PinRetries> },
+    /// alwaysUv now has the value asked for.
+    AlwaysUvSet { device_id: DeviceId, info: Box<AuthenticatorInfo>, retries: Option<PinRetries> },
+    /// Switching alwaysUv failed. The approved change comes back, so that
+    /// the user can try another PIN; `retries` is read again.
+    AlwaysUvFailed { change: Confirmed<AlwaysUvChange>, error: Error, retries: Option<PinRetries> },
+    /// The signature PIN policy now has the value asked for.
+    SignaturePinSet { device_id: DeviceId, apps: CardApps },
+    /// Switching the signature PIN policy failed. The approved change comes
+    /// back; `apps` holds the counters read afterwards.
+    SignaturePinFailed { change: Confirmed<SignaturePinChange>, error: iso7816::Error, apps: CardApps },
     /// A request failed. `retries` is read again after any PIN failure.
     Failed { device_id: DeviceId, operation: Operation, error: Error, retries: Option<PinRetries> },
 }
@@ -319,6 +335,49 @@ impl Worker {
                 })
             }
             Request::Delete { deletion, pin } => Some(self.delete(deletion, pin)),
+            Request::SetAlwaysUv { change, pin } => Some(self.set_always_uv(change, pin)),
+            Request::SetSignaturePin { change, admin } => {
+                let SignaturePinChange { device_id, each_signature } = change.get();
+                let device_id = device_id.clone();
+                let result = match self.cards.get_mut(&device_id) {
+                    Some(card) => card.transaction(|card| openpgp::set_pin_for_each_signature(card, &admin, *each_signature)),
+                    None => Err(iso7816::Error::Removed),
+                };
+                drop(admin);
+                let apps = self.card_apps(&device_id);
+                Some(match result {
+                    Ok(()) => Event::SignaturePinSet { device_id, apps },
+                    Err(error) => {
+                        log::debug!("setting the signature PIN policy failed: {error}");
+                        Event::SignaturePinFailed { change, error, apps }
+                    }
+                })
+            }
+        }
+    }
+
+    fn set_always_uv(&mut self, change: Confirmed<AlwaysUvChange>, pin: Pin) -> Event {
+        let AlwaysUvChange { device_id, on } = change.get();
+        let (device_id, on) = (device_id.clone(), *on);
+        let result = self.session(&device_id).and_then(|session| {
+            // A new token replaces the one that lists passkeys.
+            session.token = None;
+            let token = session.authenticator.pin_token(&pin, Permissions::AUTHENTICATOR_CONFIG);
+            drop(pin);
+            session.authenticator.set_always_uv(&token?, on)?;
+            let retries = session.authenticator.pin_retries().ok();
+            Ok((session.authenticator.info().clone(), retries))
+        });
+        match result {
+            Ok((info, retries)) => Event::AlwaysUvSet { device_id, info: Box::new(info), retries },
+            Err(error) => {
+                log::debug!("switching alwaysUv failed: {error}");
+                if let Error::Transport(TransportError::Removed | TransportError::NotFido) = error {
+                    self.sessions.remove(&device_id);
+                }
+                let retries = self.sessions.get_mut(&device_id).and_then(|s| s.authenticator.pin_retries().ok());
+                Event::AlwaysUvFailed { change, error, retries }
+            }
         }
     }
 

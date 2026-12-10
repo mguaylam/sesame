@@ -44,8 +44,27 @@ pub enum Attempts {
 }
 
 impl Attempts {
-    fn allows_entry(self) -> bool {
+    pub fn allows_entry(self) -> bool {
         matches!(self, Self::Left(_) | Self::NotReported | Self::NotNeeded)
+    }
+
+    /// What a dialog says about the attempts before an entry.
+    pub fn describe(self) -> String {
+        match self {
+            Self::Reading => gettext("Reading the attempts left…"),
+            Self::Left(n) => format::plural("{} attempt left", "{} attempts left", n),
+            Self::NotReported => gettext("The card does not report how many attempts are left."),
+            Self::Blocked => gettext("Blocked: no attempt left."),
+            Self::Suspended => {
+                gettext("Too many wrong PINs in a row. Remove the card and insert it again to continue.")
+            }
+            Self::NotNeeded => String::new(),
+        }
+    }
+
+    /// Whether to warn that few attempts are left.
+    pub fn few(self) -> bool {
+        matches!(self, Self::Left(n) if n <= 3)
     }
 }
 
@@ -190,20 +209,10 @@ impl ChangePinDialog {
     /// entry only when one is possible.
     pub fn set_attempts(&self, attempts: Attempts) {
         self.state.set(attempts);
-        let text = match attempts {
-            Attempts::Reading => gettext("Reading the attempts left…"),
-            Attempts::Left(n) => format::plural("{} attempt left", "{} attempts left", n),
-            Attempts::NotReported => gettext("The card does not report how many attempts are left."),
-            Attempts::Blocked => gettext("Blocked: no attempt left."),
-            Attempts::Suspended => {
-                gettext("Too many wrong PINs in a row. Remove the card and insert it again to continue.")
-            }
-            Attempts::NotNeeded => String::new(),
-        };
+        let text = attempts.describe();
         self.attempts.set_label(&text);
         self.attempts.set_visible(!text.is_empty());
-        let few = matches!(attempts, Attempts::Left(n) if n <= 3);
-        self.attempts.set_css_classes(if few { &["warning"] } else { &["dim-label"] });
+        self.attempts.set_css_classes(if attempts.few() { &["warning"] } else { &["dim-label"] });
         self.set_editable(attempts.allows_entry());
     }
 

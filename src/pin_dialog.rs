@@ -1,38 +1,47 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Asks for the PIN, always showing the attempts left before an entry.
+//! Asks for a PIN, always showing the attempts left before an entry.
 
 use std::rc::Rc;
 
 use adw::prelude::*;
-use ctap2::{Pin, PinError, PinRetries};
+use ctap2::{Pin, PinError};
 use gtk::glib;
+use zeroize::Zeroizing;
 
-use crate::i18n::{gettext, ngettext};
+use crate::change_pin_dialog::{Attempts, Typed};
+use crate::format;
+use crate::i18n::gettext;
 
 /// What the dialog is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
     /// Show the passkeys.
     Unlock,
     /// Delete a passkey the user already approved deleting.
     Delete,
+    /// Change a FIDO2 setting the user already approved changing.
+    FidoSetting,
+    /// Change an OpenPGP setting the user already approved changing.
+    OpenPgpSetting,
 }
 
 /// The dialog that asks for the PIN of a card.
 ///
-/// It sends nothing by itself: it hands the PIN to `on_submit`, once per
-/// click, and waits for [`PinDialog::fail`] or [`PinDialog::close`].
+/// It sends nothing by itself: it hands what was typed to `on_submit`, once
+/// per click, which checks it and sends it, or returns the message to
+/// show. Then it waits for [`PinDialog::fail`] or [`PinDialog::close`].
 pub struct PinDialog {
     dialog: adw::Dialog,
     entry: adw::PasswordEntryRow,
     unlock: gtk::Button,
     spinner: adw::Spinner,
     error: gtk::Label,
-    retries: gtk::Label,
+    attempts: gtk::Label,
 }
 
 impl PinDialog {
-    pub fn new(purpose: Purpose, on_submit: impl Fn(Pin) + 'static) -> Rc<Self> {
+    pub fn new(purpose: Purpose, on_submit: impl Fn(Typed) -> Result<(), String> + 'static) -> Rc<Self> {
         let (title, description, action) = match purpose {
             Purpose::Unlock => (
                 gettext("Unlock Passkeys"),
@@ -44,6 +53,20 @@ impl PinDialog {
                 gettext("The security key asks for its PIN again before it deletes this passkey."),
                 gettext("_Delete"),
             ),
+            Purpose::FidoSetting => (
+                gettext("PIN Required"),
+                gettext("The security key asks for its PIN before it changes this setting."),
+                gettext("_Change"),
+            ),
+            Purpose::OpenPgpSetting => (
+                gettext("Admin PIN Required"),
+                gettext("The OpenPGP application asks for its admin PIN before it changes this setting."),
+                gettext("_Change"),
+            ),
+        };
+        let label = match purpose {
+            Purpose::OpenPgpSetting => gettext("Admin PIN"),
+            _ => gettext("PIN"),
         };
         let cancel = gtk::Button::with_mnemonic(&gettext("_Cancel"));
         let unlock = gtk::Button::builder()
@@ -51,8 +74,8 @@ impl PinDialog {
             .use_underline(true)
             .sensitive(false)
             .css_classes([match purpose {
-                Purpose::Unlock => "suggested-action",
                 Purpose::Delete => "destructive-action",
+                _ => "suggested-action",
             }])
             .build();
         let spinner = adw::Spinner::builder().visible(false).build();
@@ -70,7 +93,7 @@ impl PinDialog {
             .justify(gtk::Justification::Center)
             .build();
         let entry = adw::PasswordEntryRow::builder()
-            .title(gettext("PIN"))
+            .title(label)
             .activates_default(true)
             .build();
         let list = gtk::ListBox::builder()
@@ -84,7 +107,7 @@ impl PinDialog {
             .visible(false)
             .css_classes(["error"])
             .build();
-        let retries = gtk::Label::builder()
+        let attempts = gtk::Label::builder()
             .wrap(true)
             .justify(gtk::Justification::Center)
             .css_classes(["dim-label"])
@@ -101,7 +124,7 @@ impl PinDialog {
         content.append(&description);
         content.append(&list);
         content.append(&error);
-        content.append(&retries);
+        content.append(&attempts);
 
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
@@ -115,8 +138,8 @@ impl PinDialog {
             .focus_widget(&entry)
             .build();
 
-        let this = Rc::new(Self { dialog, entry, unlock, spinner, error, retries });
-        this.set_retries(None);
+        let this = Rc::new(Self { dialog, entry, unlock, spinner, error, attempts });
+        this.set_attempts(Attempts::Reading);
 
         cancel.connect_clicked(glib::clone!(
             #[weak(rename_to = dialog)]
@@ -125,12 +148,11 @@ impl PinDialog {
                 dialog.close();
             }
         ));
-        let on_submit = Rc::new(on_submit);
         this.unlock.connect_clicked({
             let this = Rc::downgrade(&this);
             move |_| {
                 if let Some(this) = this.upgrade() {
-                    this.submit(&*on_submit);
+                    this.submit(&on_submit);
                 }
             }
         });
@@ -150,24 +172,11 @@ impl PinDialog {
     }
 
     /// Shows the attempts left, and allows an entry only when one is
-    /// possible. `None` means the count is not known yet.
-    pub fn set_retries(&self, retries: Option<PinRetries>) {
-        let (text, can_try) = match retries {
-            None => (gettext("Reading the attempts left…"), false),
-            Some(r) if r.retries == 0 => (gettext("The PIN is blocked."), false),
-            Some(r) if r.power_cycle_required => (
-                gettext("Too many wrong PINs in a row. Remove the card and insert it again to continue."),
-                false,
-            ),
-            Some(r) => {
-                let n = u32::try_from(r.retries).unwrap_or(u32::MAX);
-                let text = ngettext("{} attempt left", "{} attempts left", n).replace("{}", &n.to_string());
-                (text, true)
-            }
-        };
-        self.retries.set_label(&text);
-        let few = retries.is_some_and(|r| r.retries <= 3);
-        self.retries.set_css_classes(if few { &["warning"] } else { &["dim-label"] });
+    /// possible.
+    pub fn set_attempts(&self, attempts: Attempts) {
+        self.attempts.set_label(&attempts.describe());
+        self.attempts.set_css_classes(if attempts.few() { &["warning"] } else { &["dim-label"] });
+        let can_try = attempts.allows_entry();
         self.entry.set_sensitive(can_try);
         self.unlock.set_sensitive(can_try);
         if can_try {
@@ -176,48 +185,50 @@ impl PinDialog {
     }
 
     /// Ends a failed attempt with `message` and the new count.
-    pub fn fail(&self, message: &str, retries: Option<PinRetries>) {
+    pub fn fail(&self, message: &str, attempts: Attempts) {
         self.spinner.set_visible(false);
-        self.error.set_label(message);
-        self.error.set_visible(true);
-        self.set_retries(retries);
+        self.show_error(message);
+        self.set_attempts(attempts);
     }
 
-    fn submit(&self, on_submit: &dyn Fn(Pin)) {
+    fn show_error(&self, message: &str) {
+        self.error.set_label(message);
+        self.error.set_visible(true);
+    }
+
+    fn submit(&self, on_submit: &dyn Fn(Typed) -> Result<(), String>) {
         if !self.unlock.is_sensitive() {
             return;
         }
         // GTK keeps its own copies of what was typed; clear the entry at
         // once so that they do not outlive this call.
-        let text = self.entry.text();
+        let text = Zeroizing::new(self.entry.text().to_string());
         self.entry.set_text("");
-        let pin = Pin::new(text.as_str());
-        drop(text);
-        match pin {
-            Ok(pin) => {
+        if text.is_empty() {
+            return self.show_error(&gettext("Enter the PIN."));
+        }
+        match on_submit(text) {
+            Ok(()) => {
                 self.error.set_visible(false);
                 self.entry.set_sensitive(false);
                 self.unlock.set_sensitive(false);
                 self.spinner.set_visible(true);
-                on_submit(pin);
             }
-            Err(error) => {
-                self.error.set_label(&pin_error_message(error));
-                self.error.set_visible(true);
-            }
+            Err(message) => self.show_error(&message),
         }
     }
 }
 
-fn pin_error_message(error: PinError) -> String {
-    match error {
+/// Turns what was typed into a FIDO2 PIN, or says why it cannot be one.
+pub fn fido_pin(text: &str) -> Result<Pin, String> {
+    Pin::new(text).map_err(|error| match error {
         PinError::Empty => gettext("Enter the PIN."),
-        PinError::TooShort { min } => {
-            let n = u32::try_from(min).unwrap_or(u32::MAX);
-            ngettext("The PIN has at least {} character.", "The PIN has at least {} characters.", n)
-                .replace("{}", &n.to_string())
-        }
+        PinError::TooShort { min } => format::plural(
+            "The PIN has at least {} character.",
+            "The PIN has at least {} characters.",
+            min as u64,
+        ),
         PinError::TooLong => gettext("This PIN is too long."),
         PinError::InvalidCharacter => gettext("This PIN contains a character that is not allowed."),
-    }
+    })
 }

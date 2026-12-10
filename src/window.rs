@@ -13,11 +13,11 @@ use iso7816::Secret;
 use crate::card_pins::{self, CardApps, CardPinKind};
 use crate::change_pin_dialog::{Attempts, ChangePinDialog, Typed};
 use crate::config::APP_ID;
-use crate::confirm::{self, CardPinWrite, Confirmed, Deletion, PinChange, Question};
+use crate::confirm::{self, AlwaysUvChange, CardPinWrite, Confirmed, Deletion, PinChange, Question, SignaturePinChange};
 use crate::device::DeviceId;
 use crate::format;
 use crate::i18n::gettext;
-use crate::pin_dialog::{PinDialog, Purpose};
+use crate::pin_dialog::{self, PinDialog, Purpose};
 use crate::service::{Event, Operation, Passkeys, Request, Service};
 
 /// A security key, as the window knows it.
@@ -39,6 +39,21 @@ struct PasskeyRow {
     credential: CredentialId,
     row: adw::ActionRow,
     group: adw::PreferencesGroup,
+}
+
+/// An approved change of setting, waiting for a PIN.
+enum PendingSetting {
+    AlwaysUv(Confirmed<AlwaysUvChange>),
+    SignaturePin(Confirmed<SignaturePinChange>),
+}
+
+impl PendingSetting {
+    fn device_id(&self) -> &DeviceId {
+        match self {
+            Self::AlwaysUv(change) => &change.get().device_id,
+            Self::SignaturePin(change) => &change.get().device_id,
+        }
+    }
 }
 
 enum DeviceState {
@@ -73,7 +88,7 @@ mod imp {
         #[template_child]
         pub message_page: TemplateChild<adw::StatusPage>,
         #[template_child]
-        pub pin_group: TemplateChild<adw::PreferencesGroup>,
+        pub fido_group: TemplateChild<adw::PreferencesGroup>,
         #[template_child]
         pub pin_row: TemplateChild<adw::ActionRow>,
         #[template_child]
@@ -83,9 +98,11 @@ mod imp {
         #[template_child]
         pub passkeys_banner: TemplateChild<adw::Banner>,
         #[template_child]
-        pub passkeys_group: TemplateChild<adw::PreferencesGroup>,
-        #[template_child]
         pub passkeys_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub always_uv_row: TemplateChild<adw::SwitchRow>,
+        #[template_child]
+        pub openpgp_signature_row: TemplateChild<adw::SwitchRow>,
         #[template_child]
         pub openpgp_group: TemplateChild<adw::PreferencesGroup>,
         #[template_child]
@@ -142,6 +159,12 @@ mod imp {
         /// The open OpenPGP or PIV PIN dialog, its device and what it
         /// changes.
         pub card_dialog: RefCell<Option<(DeviceId, CardPinKind, Rc<ChangePinDialog>)>>,
+        /// An approved change of setting waiting for a PIN, asked for in
+        /// `pin_dialog`.
+        pub(super) pending_setting: RefCell<Option<PendingSetting>>,
+        /// Set while the switches are moved to match the card, so that
+        /// this is not taken for a click.
+        pub syncing: Cell<bool>,
         /// An approved deletion waiting for the PIN.
         pub pending_deletion: RefCell<Option<Confirmed<Deletion>>>,
     }
@@ -250,6 +273,16 @@ impl SesameWindow {
                 move |_| window.ask_for_card_pin(kind)
             ));
         }
+        imp.always_uv_row.connect_active_notify(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| window.always_uv_toggled()
+        ));
+        imp.openpgp_signature_row.connect_active_notify(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| window.signature_pin_toggled()
+        ));
         imp.device_view.connect_popped(glib::clone!(
             #[weak(rename_to = window)]
             self,
@@ -292,6 +325,9 @@ impl SesameWindow {
                 if let Some((kind, dialog)) = self.card_dialog_for(&device_id) {
                     dialog.set_attempts(kind.attempts(&apps));
                 }
+                if let Some(dialog) = self.setting_dialog_for(&device_id, true) {
+                    dialog.set_attempts(CardPinKind::OpenPgpAdmin.attempts(&apps));
+                }
                 self.set_apps(&device_id, apps);
             }
             Event::CardPinChanged { device_id, kind, apps } => {
@@ -319,10 +355,70 @@ impl SesameWindow {
                 }
                 self.set_apps(&device_id, apps);
             }
+            Event::AlwaysUvSet { device_id, info, retries } => {
+                self.set_writing(false);
+                if let Some(dialog) = self.pin_dialog_for(&device_id) {
+                    dialog.close();
+                }
+                let on = info.always_uv() == Some(true);
+                self.set_fido(&device_id, info, retries);
+                self.toast(&if on {
+                    gettext("The security key now always asks for the PIN")
+                } else {
+                    gettext("The security key no longer always asks for the PIN")
+                });
+            }
+            Event::AlwaysUvFailed { change, error, retries } => {
+                self.set_writing(false);
+                let device_id = change.get().device_id.clone();
+                if retries.is_some() {
+                    self.set_retries(&device_id, retries);
+                }
+                let message = format::error(&error);
+                match self.pin_dialog_for(&device_id) {
+                    Some(dialog) => {
+                        self.imp().pending_setting.replace(Some(PendingSetting::AlwaysUv(change)));
+                        dialog.fail(&message, format::attempts(retries));
+                    }
+                    None => self.toast(&message),
+                }
+            }
+            Event::SignaturePinSet { device_id, apps } => {
+                self.set_writing(false);
+                if let Some(dialog) = self.pin_dialog_for(&device_id) {
+                    dialog.close();
+                }
+                let each = apps.openpgp.as_ref().is_some_and(|s| s.pin_for_each_signature);
+                self.set_apps(&device_id, apps);
+                self.toast(&if each {
+                    gettext("The card now asks for the PIN for each signature")
+                } else {
+                    gettext("The card now asks for the PIN only once")
+                });
+            }
+            Event::SignaturePinFailed { change, error, apps } => {
+                self.set_writing(false);
+                let device_id = change.get().device_id.clone();
+                let message = card_pins::error_message(&error);
+                let attempts = match error {
+                    iso7816::Error::Blocked => Attempts::Blocked,
+                    _ => CardPinKind::OpenPgpAdmin.attempts(&apps),
+                };
+                match self.pin_dialog_for(&device_id) {
+                    Some(dialog) => {
+                        self.imp().pending_setting.replace(Some(PendingSetting::SignaturePin(change)));
+                        dialog.fail(&message, attempts);
+                    }
+                    None => self.toast(&message),
+                }
+                self.set_apps(&device_id, apps);
+            }
             Event::Retries { device_id, retries } => {
                 self.set_retries(&device_id, Some(retries));
-                if let Some(dialog) = self.pin_dialog_for(&device_id) {
-                    dialog.set_retries(Some(retries));
+                if !self.asks_admin_pin()
+                    && let Some(dialog) = self.pin_dialog_for(&device_id)
+                {
+                    dialog.set_attempts(format::attempts(Some(retries)));
                 }
                 if let Some(dialog) = self.change_dialog_for(&device_id) {
                     dialog.set_attempts(format::attempts(Some(retries)));
@@ -356,8 +452,8 @@ impl SesameWindow {
                 }
                 self.imp().pending_deletion.replace(Some(deletion));
                 match (self.pin_dialog_for(&device_id), error) {
-                    (Some(dialog), Some(error)) => dialog.fail(&format::error(&error), retries),
-                    (Some(dialog), None) => dialog.set_retries(retries),
+                    (Some(dialog), Some(error)) => dialog.fail(&format::error(&error), format::attempts(retries)),
+                    (Some(dialog), None) => dialog.set_attempts(format::attempts(retries)),
                     (None, _) => self.ask_for_pin_to_delete(&device_id, retries),
                 }
             }
@@ -392,7 +488,7 @@ impl SesameWindow {
                         if let Some(dialog) = self.change_dialog_for(&device_id) {
                             dialog.fail(&message, self.change_attempts(&device_id, retries));
                         } else if let Some(dialog) = self.pin_dialog_for(&device_id) {
-                            dialog.fail(&message, retries);
+                            dialog.fail(&message, format::attempts(retries));
                         } else {
                             self.toast(&message);
                         }
@@ -690,8 +786,7 @@ impl SesameWindow {
         };
         set(&imp.reader_row, Some(format::connection(&device.device_id)));
         let Some(info) = info else {
-            imp.pin_group.set_visible(false);
-            imp.passkeys_group.set_visible(false);
+            imp.fido_group.set_visible(false);
             for row in [
                 &imp.versions_row,
                 &imp.storage_row,
@@ -704,14 +799,19 @@ impl SesameWindow {
             }
             return;
         };
-        imp.pin_group.set_visible(info.supports_pin());
+        imp.fido_group.set_visible(info.supports_pin() || info.supports_credential_management());
+        imp.pin_row.set_visible(info.supports_pin());
         imp.pin_row.set_subtitle(&format::pin_state(info, retries));
         // A first PIN can always be set; changing needs a usable PIN.
         let can_edit = !info.pin_is_set() || format::pin_usable(info, retries);
         imp.pin_row.set_activatable(can_edit);
         imp.pin_row_arrow.set_visible(can_edit);
 
-        imp.passkeys_group.set_visible(info.supports_credential_management());
+        imp.passkeys_row.set_visible(info.supports_credential_management());
+        imp.always_uv_row.set_visible(info.always_uv().is_some());
+        self.sync_switch(&imp.always_uv_row, info.always_uv() == Some(true));
+        imp.always_uv_row
+            .set_sensitive(info.can_toggle_always_uv() && format::pin_usable(info, retries));
         let usable = format::pin_usable(info, retries);
         imp.passkeys_row.set_sensitive(usable);
         imp.passkeys_row.set_subtitle(&if !info.pin_is_set() {
@@ -761,6 +861,8 @@ impl SesameWindow {
             ] {
                 show(row, kind, !status.kdf);
             }
+            self.sync_switch(&imp.openpgp_signature_row, status.pin_for_each_signature);
+            imp.openpgp_signature_row.set_sensitive(!status.kdf && status.admin.tries > 0);
         }
 
         imp.piv_group.set_visible(apps.piv.is_some());
@@ -792,7 +894,13 @@ impl SesameWindow {
             self,
             #[strong]
             device_id,
-            move |pin| window.send(Request::Unlock { device_id: device_id.clone(), pin })
+            #[upgrade_or]
+            Ok(()),
+            move |text| {
+                let pin = pin_dialog::fido_pin(&text)?;
+                window.send(Request::Unlock { device_id: device_id.clone(), pin });
+                Ok(())
+            }
         ));
         dialog.connect_closed(glib::clone!(
             #[weak(rename_to = window)]
@@ -957,10 +1065,14 @@ impl SesameWindow {
             glib::clone!(
                 #[weak(rename_to = window)]
                 self,
-                move |pin| {
-                    let Some(deletion) = window.imp().pending_deletion.take() else { return };
+                #[upgrade_or]
+                Ok(()),
+                move |text| {
+                    let pin = pin_dialog::fido_pin(&text)?;
+                    let Some(deletion) = window.imp().pending_deletion.take() else { return Ok(()) };
                     window.set_writing(true);
                     window.send(Request::Delete { deletion, pin: Some(pin) });
+                    Ok(())
                 }
             ),
         );
@@ -974,7 +1086,7 @@ impl SesameWindow {
                 imp.pending_deletion.take();
             }
         ));
-        dialog.set_retries(retries);
+        dialog.set_attempts(format::attempts(retries));
         imp.pin_dialog.replace(Some((device_id.clone(), dialog.clone())));
         dialog.present(self);
     }
@@ -1166,6 +1278,177 @@ impl SesameWindow {
             }
         );
         confirm::ask(self, question, change, on_confirm);
+    }
+
+    /// Moves a switch to match the card, without taking it for a click.
+    fn sync_switch(&self, row: &adw::SwitchRow, active: bool) {
+        let imp = self.imp();
+        if row.is_active() != active {
+            imp.syncing.set(true);
+            row.set_active(active);
+            imp.syncing.set(false);
+        }
+    }
+
+    /// The switch was clicked: put it back, since it shows what the card
+    /// says, and ask whether to change the setting.
+    fn always_uv_toggled(&self) {
+        let imp = self.imp();
+        if imp.syncing.get() {
+            return;
+        }
+        let on = imp.always_uv_row.is_active();
+        self.sync_switch(&imp.always_uv_row, !on);
+        let Some(device_id) = imp.selected.borrow().clone() else { return };
+        let keep = gettext("Keep the card in the reader until it is done.");
+        let question = if on {
+            Question {
+                heading: gettext("Always Ask for the PIN?"),
+                body: format!("{} {keep}", gettext("Every use of a passkey will need the PIN of the security key.")),
+                action: gettext("_Always Ask"),
+                destructive: false,
+            }
+        } else {
+            Question {
+                heading: gettext("Stop Always Asking for the PIN?"),
+                body: format!(
+                    "{} {keep}",
+                    gettext(
+                        "Sites that do not ask for verification could then use some passkeys without the PIN. \
+                         On a security key without a button, that can happen without you noticing.",
+                    )
+                ),
+                action: gettext("_Stop Asking"),
+                destructive: true,
+            }
+        };
+        confirm::ask(
+            self,
+            question,
+            AlwaysUvChange { device_id, on },
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |change| window.ask_for_setting_pin(PendingSetting::AlwaysUv(change))
+            ),
+        );
+    }
+
+    fn signature_pin_toggled(&self) {
+        let imp = self.imp();
+        if imp.syncing.get() {
+            return;
+        }
+        let each_signature = imp.openpgp_signature_row.is_active();
+        self.sync_switch(&imp.openpgp_signature_row, !each_signature);
+        let Some(device_id) = imp.selected.borrow().clone() else { return };
+        let keep = gettext("Keep the card in the reader until it is done.");
+        let question = if each_signature {
+            Question {
+                heading: gettext("Ask for the PIN for Each Signature?"),
+                body: format!("{} {keep}", gettext("GnuPG will ask for the user PIN every time the card signs.")),
+                action: gettext("_Ask Each Time"),
+                destructive: false,
+            }
+        } else {
+            Question {
+                heading: gettext("Ask for the PIN Only Once?"),
+                body: format!(
+                    "{} {keep}",
+                    gettext("Once the user PIN is entered, the card will sign without asking again until it is removed.")
+                ),
+                action: gettext("_Ask Once"),
+                destructive: true,
+            }
+        };
+        confirm::ask(
+            self,
+            question,
+            SignaturePinChange { device_id, each_signature },
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |change| window.ask_for_setting_pin(PendingSetting::SignaturePin(change))
+            ),
+        );
+    }
+
+    /// Asks for the PIN that an approved change of setting needs, after
+    /// reading the attempts left.
+    fn ask_for_setting_pin(&self, pending: PendingSetting) {
+        let imp = self.imp();
+        let device_id = pending.device_id().clone();
+        let openpgp = matches!(pending, PendingSetting::SignaturePin(_));
+        let purpose = if openpgp { Purpose::OpenPgpSetting } else { Purpose::FidoSetting };
+        let dialog = PinDialog::new(
+            purpose,
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                #[upgrade_or]
+                Ok(()),
+                move |text| window.submit_setting_pin(&text)
+            ),
+        );
+        dialog.connect_closed(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move || {
+                let imp = window.imp();
+                imp.pin_dialog.take();
+                // Closing the dialog abandons the change.
+                imp.pending_setting.take();
+            }
+        ));
+        imp.pending_setting.replace(Some(pending));
+        imp.pin_dialog.replace(Some((device_id.clone(), dialog.clone())));
+        dialog.present(self);
+        self.send(if openpgp { Request::CardStatus(device_id) } else { Request::Retries(device_id) });
+    }
+
+    /// Checks the PIN typed for a change of setting and sends the change.
+    fn submit_setting_pin(&self, text: &str) -> Result<(), String> {
+        let imp = self.imp();
+        let Some(pending) = imp.pending_setting.take() else { return Ok(()) };
+        match pending {
+            PendingSetting::AlwaysUv(change) => match pin_dialog::fido_pin(text) {
+                Ok(pin) => {
+                    self.set_writing(true);
+                    self.send(Request::SetAlwaysUv { change, pin });
+                }
+                Err(message) => {
+                    imp.pending_setting.replace(Some(PendingSetting::AlwaysUv(change)));
+                    return Err(message);
+                }
+            },
+            PendingSetting::SignaturePin(change) => match Secret::new(text) {
+                Ok(admin) => {
+                    self.set_writing(true);
+                    self.send(Request::SetSignaturePin { change, admin });
+                }
+                Err(error) => {
+                    imp.pending_setting.replace(Some(PendingSetting::SignaturePin(change)));
+                    return Err(card_pins::secret_message(error, 0, 127));
+                }
+            },
+        }
+        Ok(())
+    }
+
+    /// The PIN dialog asking for the PIN of a change of setting on
+    /// `device_id`, if it is the OpenPGP admin PIN (`openpgp`) or not.
+    fn setting_dialog_for(&self, device_id: &DeviceId, openpgp: bool) -> Option<Rc<PinDialog>> {
+        let pending_matches = matches!(
+            (&*self.imp().pending_setting.borrow(), openpgp),
+            (Some(PendingSetting::SignaturePin(_)), true) | (Some(PendingSetting::AlwaysUv(_)), false)
+        );
+        if pending_matches { self.pin_dialog_for(device_id) } else { None }
+    }
+
+    /// Whether the open PIN dialog asks for the OpenPGP admin PIN, whose
+    /// attempts are not the FIDO2 ones.
+    fn asks_admin_pin(&self) -> bool {
+        matches!(&*self.imp().pending_setting.borrow(), Some(PendingSetting::SignaturePin(_)))
     }
 
     /// Shows or hides the banner that asks to keep the card in place.

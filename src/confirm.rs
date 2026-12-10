@@ -52,6 +52,19 @@ pub struct CardPinWrite {
     pub new: Secret,
 }
 
+/// Making the FIDO2 applet ask for the PIN every time, or not.
+pub struct AlwaysUvChange {
+    pub device_id: DeviceId,
+    pub on: bool,
+}
+
+/// Making the OpenPGP application ask for the user PIN before each
+/// signature, or only once.
+pub struct SignaturePinChange {
+    pub device_id: DeviceId,
+    pub each_signature: bool,
+}
+
 /// The question a confirmation dialog asks.
 pub struct Question {
     pub heading: String,
