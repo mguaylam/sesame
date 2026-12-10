@@ -11,8 +11,8 @@ import math, sys
 CX, CY, R = 64, 58, 34          # the doorway's arch
 BOTTOM = 112
 ANGLE = math.radians(float(sys.argv[1]) if len(sys.argv) > 1 else 34)
-D = 105                          # viewer distance
-HORIZON = 74
+D = 70                           # viewer distance
+HORIZON = 62
 
 def project(hinge, side, x, y):
     """x, y on the closed leaf; side is +1 for the left leaf, -1 for the right."""
@@ -116,7 +116,7 @@ print(f'''<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewB
       <stop offset="1" stop-color="#e5a50a"/>
     </linearGradient>
     <clipPath id="doorway">
-      <path d="M30 112V58a34 34 0 0 1 68 0v54z"/>
+      <path d="M29 112V58a35 35 0 0 1 70 0v54z"/>
     </clipPath>
     <clipPath id="frame">
       <path d="M18 112V58a46 46 0 0 1 92 0v54z"/>
@@ -131,8 +131,11 @@ print(f'''<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewB
   <path d="M33.2 43.6l-11-5M94.8 43.6l11-5M42.1 32l-7.6-9.2M85.9 32l7.6-9.2" stroke="#b5835a" stroke-opacity=".55" stroke-width="2.4"/>
   <path d="M30 112V58a34 34 0 0 1 68 0v54z" fill="url(#glow)"/>
   <path d="{path([(30, 112), free_l, free_r, (98, 112)])}" fill="url(#floor)"/>
-  <!-- The frame is in front of the doors, and hides what they show past it. -->
+  <!-- The frame is in front of the doors, and hides what they show past it.
+       The doors reach a little behind the stone, so that no light shows
+       between them and its edge. -->
   <g clip-path="url(#doorway)">
+  <path d="M29 112V40h2v72zM97 112V40h2v72z" fill="url(#door)"/>
   <path d="{path(left)}" fill="url(#door)"/>
   <path d="{path(left)}" fill="url(#shade-left)"/>
   <path d="{path(panel(*L))}" fill="none" stroke="#1a5fb4" stroke-opacity=".6" stroke-width="1.8" stroke-linejoin="round"/>
