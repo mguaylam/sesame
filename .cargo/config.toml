@@ -1,0 +1,8 @@
+# Every build (in the Flatpak SDK and in flatpak-builder) runs offline from
+# the vendored crates. After changing dependencies, refresh them with
+# `cargo vendor` (it ignores this file while downloading).
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
