@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
@@ -37,6 +38,13 @@ struct Device {
     /// listed. It then stays hidden: without the card it has nothing
     /// behind it.
     bridged: bool,
+    /// Whether reading it waits until the cards are read: an emulated key
+    /// may be a bridge to one of them, and reading it first would hold
+    /// the card up.
+    deferred: bool,
+    /// When an emulated key was last read. It shows only after a grace
+    /// period, in case the card it bridges is about to be listed or read.
+    ready_at: Option<Instant>,
     row: adw::ActionRow,
     state: DeviceState,
 }
@@ -172,6 +180,9 @@ mod imp {
         /// Set while the switches are moved to match the card, so that
         /// this is not taken for a click.
         pub syncing: Cell<bool>,
+        /// Whether the first list of readers arrived: until then, a card
+        /// that an emulated key bridges may not be listed yet.
+        pub readers_known: Cell<bool>,
         /// An approved deletion waiting for the PIN.
         pub pending_deletion: RefCell<Option<Confirmed<Deletion>>>,
     }
@@ -508,6 +519,7 @@ impl SesameWindow {
     /// Follows cards in PC/SC readers as they come and go.
     fn update_readers(&self, readers: Vec<Reader>) {
         let imp = self.imp();
+        imp.readers_known.set(true);
         if imp.service_unavailable.replace(false) {
             imp.empty_page.set_title(&gettext("No Security Key"));
             imp.empty_page
@@ -555,6 +567,8 @@ impl SesameWindow {
                     exclusive: card.exclusive,
                     emulated: false,
                     bridged: false,
+                    deferred: false,
+                    ready_at: None,
                     row: adw::ActionRow::new(),
                     state: DeviceState::Opening,
                 });
@@ -562,6 +576,7 @@ impl SesameWindow {
         }
         self.select_first();
         self.show_selected();
+        self.open_deferred();
     }
 
     /// Follows USB security keys as they come and go.
@@ -593,6 +608,8 @@ impl SesameWindow {
                 exclusive: false,
                 emulated: key.emulated,
                 bridged: false,
+                deferred: key.emulated,
+                ready_at: None,
                 row: adw::ActionRow::new(),
                 state: DeviceState::Opening,
             });
@@ -616,8 +633,42 @@ impl SesameWindow {
         row.add_prefix(&gtk::Image::from_icon_name(icon));
         imp.device_list.append(row);
         let device_id = device.device_id.clone();
+        let deferred = device.deferred;
         imp.devices.borrow_mut().push(device);
-        self.send(Request::Open(device_id));
+        self.hide_duplicates();
+        if !deferred {
+            self.send(Request::Open(device_id));
+        }
+        self.open_deferred();
+    }
+
+    /// Reads the emulated keys that were waiting, once the readers are
+    /// known and no card is being read.
+    fn open_deferred(&self) {
+        let imp = self.imp();
+        if !imp.readers_known.get() {
+            return;
+        }
+        let ready: Vec<DeviceId> = {
+            let mut devices = imp.devices.borrow_mut();
+            let card_opening = devices
+                .iter()
+                .any(|d| matches!(d.device_id, DeviceId::Pcsc(_)) && matches!(d.state, DeviceState::Opening));
+            if card_opening {
+                return;
+            }
+            devices
+                .iter_mut()
+                .filter(|d| d.deferred)
+                .map(|d| {
+                    d.deferred = false;
+                    d.device_id.clone()
+                })
+                .collect()
+        };
+        for device_id in ready {
+            self.send(Request::Open(device_id));
+        }
     }
 
     /// On a wide window, shows the first device rather than nothing.
@@ -639,6 +690,7 @@ impl SesameWindow {
         let device = imp.devices.borrow_mut().remove(index);
         imp.device_list.remove(&device.row);
         self.hide_duplicates();
+        self.open_deferred();
         self.send(Request::Close(device_id.clone()));
 
         if let Some(dialog) = self.pin_dialog_for(device_id) {
@@ -661,6 +713,8 @@ impl SesameWindow {
 
     fn service_unavailable(&self) {
         let imp = self.imp();
+        // Without pcscd there is no card to wait for.
+        imp.readers_known.set(true);
         imp.service_unavailable.set(true);
         // Only cards depend on pcscd; USB keys stay.
         let cards: Vec<_> = imp
@@ -678,6 +732,7 @@ impl SesameWindow {
             "Sésame cannot reach pcscd. Check that the pcscd service is installed and running.",
         )));
         self.show_selected();
+        self.open_deferred();
     }
 
     fn select_row(&self, row: Option<&gtk::ListBoxRow>) {
@@ -703,6 +758,9 @@ impl SesameWindow {
         let imp = self.imp();
         if let Some(device) = imp.devices.borrow_mut().iter_mut().find(|d| d.device_id == *device_id) {
             device.state = state;
+            if device.emulated {
+                device.ready_at = matches!(device.state, DeviceState::Ready { .. }).then(Instant::now);
+            }
             device.row.set_subtitle(&match &device.state {
                 DeviceState::Opening => gettext("Reading…"),
                 DeviceState::Ready { info: Some(info), .. } => format::versions(info),
@@ -720,17 +778,24 @@ impl SesameWindow {
             });
         }
         self.hide_duplicates();
+        self.open_deferred();
         self.show_selected();
     }
 
     /// Hides a USB key that a bridge makes of a card, so that the card
-    /// shows once, as itself. An emulated key shows only once it is read
-    /// and was never found to match a listed card; once it was, it stays
-    /// hidden, since without the card it has nothing behind it. Real USB
-    /// keys are never hidden.
+    /// shows once, as itself. An emulated key shows only once it is read,
+    /// no card is being read, a grace period has passed, and it was never
+    /// found to match a listed card; once it was, it stays hidden, since
+    /// without the card it has nothing behind it. Real USB keys are never
+    /// hidden.
     fn hide_duplicates(&self) {
+        const GRACE: Duration = Duration::from_secs(2);
         let imp = self.imp();
         let mut devices = imp.devices.borrow_mut();
+        let card_opening = devices
+            .iter()
+            .any(|d| matches!(d.device_id, DeviceId::Pcsc(_)) && matches!(d.state, DeviceState::Opening));
+        let mut recheck: Option<Duration> = None;
         let cards: Vec<AuthenticatorInfo> = devices
             .iter()
             .filter(|d| matches!(d.device_id, DeviceId::Pcsc(_)))
@@ -747,13 +812,31 @@ impl SesameWindow {
                 device.bridged = true;
             }
             let readable = matches!(device.state, DeviceState::Ready { info: Some(_), .. });
-            let hidden = device.bridged || !readable;
+            let waiting = device.ready_at.map(|at| GRACE.saturating_sub(at.elapsed())).filter(|left| !left.is_zero());
+            if let Some(left) = waiting {
+                recheck = Some(recheck.map_or(left, |r| r.min(left)));
+            }
+            let hidden = device.bridged || !readable || card_opening || waiting.is_some();
             device.row.set_visible(!hidden);
             if hidden && imp.selected.borrow().as_ref() == Some(&device.device_id) {
                 hid_selected = true;
             }
         }
         drop(devices);
+        if let Some(left) = recheck {
+            glib::timeout_add_local_once(
+                left,
+                glib::clone!(
+                    #[weak(rename_to = window)]
+                    self,
+                    move || {
+                        window.hide_duplicates();
+                        window.select_first();
+                        window.show_selected();
+                    }
+                ),
+            );
+        }
         if hid_selected {
             imp.device_list.unselect_all();
             imp.selected.replace(None);
