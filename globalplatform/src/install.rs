@@ -2,7 +2,7 @@
 
 //! Loads a package and creates an instance of its applet
 //! (GlobalPlatform Card Specification 2.3.1, 11.5 INSTALL and 11.6 LOAD),
-//! and deletes what a failed installation left (11.2 DELETE).
+//! and deletes applets and packages (11.2 DELETE).
 //!
 //! An installation is three steps through one secure channel: INSTALL
 //! [for load] announces the package, LOAD sends it in blocks, INSTALL [for
@@ -110,28 +110,40 @@ pub fn install(session: &mut Session<'_>, plan: &Plan<'_>) -> Result<AdminView, 
         if let Err(error) = expect_ok(session, &command) {
             // A card keeps nothing of an unfinished load; one that failed
             // on the last block may have kept the package.
-            let cleanup = if last == 0x80 { delete(session, &plan.cap.package.aid) } else { Cleanup::NotNeeded };
+            let cleanup = if last == 0x80 { undo(session, &plan.cap.package.aid) } else { Cleanup::NotNeeded };
             return Err(fail(Step::Load, error, cleanup));
         }
     }
 
     let command = Command::new(CLA_GP, INS_INSTALL, INSTALL_AND_MAKE_SELECTABLE, 0x00, &create, false);
     if let Err(error) = expect_ok(session, &command) {
-        let cleanup = delete(session, &plan.cap.package.aid);
+        let cleanup = undo(session, &plan.cap.package.aid);
         return Err(fail(Step::Create, error, cleanup));
     }
 
     read_with(session).map_err(|error| fail(Step::Refresh, error, Cleanup::NotNeeded))
 }
 
-/// Deletes an application, or a package with its instances, once.
-pub fn delete_with_related(session: &mut Session<'_>, aid: &[u8]) -> Result<(), Error> {
+/// Deletes an application or a package, once. With `related`, a package
+/// goes with its instances; without, the card refuses to delete a
+/// package that still has some.
+///
+/// What an application holds, such as the passkeys of FIDO2, is erased
+/// with it for good.
+pub fn delete(session: &mut Session<'_>, aid: &[u8], related: bool) -> Result<(), Error> {
     let data = tlv::encode(0x4f, aid);
-    expect_ok(session, &Command::new(CLA_GP, INS_DELETE, 0x00, DELETE_RELATED, &data, false))
+    let p2 = if related { DELETE_RELATED } else { 0x00 };
+    expect_ok(session, &Command::new(CLA_GP, INS_DELETE, 0x00, p2, &data, false))
 }
 
-fn delete(session: &mut Session<'_>, package: &[u8]) -> Cleanup {
-    match delete_with_related(session, package) {
+/// Deletes `aid` as [`delete`] does, then reads the registry again.
+pub fn remove(session: &mut Session<'_>, aid: &[u8], related: bool) -> Result<AdminView, Error> {
+    delete(session, aid, related)?;
+    read_with(session)
+}
+
+fn undo(session: &mut Session<'_>, package: &[u8]) -> Cleanup {
+    match delete(session, package, true) {
         Ok(()) => Cleanup::Done,
         Err(error) => {
             log::debug!("deleting a partly installed package failed: {error}");
@@ -326,6 +338,27 @@ mod tests {
         let mut session = scp::open(&mut card, &FakeIsd::sample_keys(), None).unwrap();
         let failure = install(&mut session, &plan(&cap)).unwrap_err();
         assert_eq!(failure, Failure { step: Step::Announce, error: Error::StatusWord(0x6985), cleanup: Cleanup::NotNeeded });
+    }
+
+    #[test]
+    fn removes_an_instance_or_a_package() {
+        let mut card = card();
+        let fido = [0xa0, 0x00, 0x00, 0x06, 0x47];
+        let fido_applet = [0xa0, 0x00, 0x00, 0x06, 0x47, 0x2f, 0x00, 0x01];
+        let mut session = scp::open(&mut card, &FakeIsd::sample_keys(), None).unwrap();
+        // A package with an instance stays without `related`.
+        assert_eq!(remove(&mut session, &fido, false).unwrap_err(), Error::StatusWord(0x6985));
+        let view = remove(&mut session, &fido_applet, false).unwrap();
+        assert!(!view.registry.applications.iter().any(|a| a.aid == fido_applet));
+        assert!(view.registry.load_files.iter().any(|f| f.aid == fido));
+        let view = remove(&mut session, &fido, false).unwrap();
+        assert!(!view.registry.load_files.iter().any(|f| f.aid == fido));
+
+        let pgp = [0xd2, 0x76, 0x00, 0x01, 0x24, 0x01];
+        let view = remove(&mut session, &pgp, true).unwrap();
+        assert!(!view.registry.load_files.iter().any(|f| f.aid == pgp));
+        assert!(!view.registry.applications.iter().any(|a| a.load_file.as_deref() == Some(&pgp[..])));
+        assert_eq!(remove(&mut session, &pgp, true).unwrap_err(), Error::StatusWord(0x6a88));
     }
 
     #[test]
