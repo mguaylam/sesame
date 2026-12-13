@@ -66,16 +66,20 @@ a PIN or writing:
 ### Demo mode
 
 With `SESAME_DEMO=1`, Sésame opens no reader and no USB key. It shows a
-made-up card with FIDO2, OpenPGP and PIV, and a made-up USB key, all held in
-memory by the fakes of the tests, so every page and dialog can be tried:
+made-up card with FIDO2, OpenPGP and PIV, a blank card with nothing but its
+security domain, and a made-up USB key, all held in memory by the fakes of
+the tests, so every page and dialog can be tried:
 
 ```sh
 flatpak run --env=SESAME_DEMO=1 io.github.mguaylam.Sesame
 ```
 
 The demo PINs are `123456` (FIDO2, OpenPGP user PIN, PIV PIN) and
-`12345678` (OpenPGP admin PIN, PIV PUK). Changes last until the key is
-read again.
+`12345678` (OpenPGP admin PIN, PIV PUK). Both cards take the admin keys
+`404142434445464748494A4B4C4D4E4F` (ENC), `505152535455565758595A5B5C5D5E5F`
+(MAC) and `606162636465666768696A6B6C6D6E6F` (DEK) over SCP03; the public
+factory keys are refused, as on a card whose keys were changed. Changes
+last until the key is read again.
 
 ### Screenshots
 

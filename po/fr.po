@@ -91,19 +91,19 @@ msgstr "Le changement de PIN, avec les essais restants en vue"
 msgid "Main Menu"
 msgstr "Menu principal"
 
-#: data/ui/window.blp:53 data/ui/window.blp:59 src/window.rs:812
+#: data/ui/window.blp:53 data/ui/window.blp:59 src/window.rs:986
 msgid "Security Key"
 msgstr "Clé de sécurité"
 
-#: data/ui/window.blp:68 data/ui/window.blp:335
+#: data/ui/window.blp:68 data/ui/window.blp:385 data/ui/window.blp:446
 msgid "Writing to the card. Do not remove it."
 msgstr "Écriture sur la carte. Ne la retirez pas."
 
-#: data/ui/window.blp:79 src/window.rs:512
+#: data/ui/window.blp:79 src/window.rs:608
 msgid "No Security Key"
 msgstr "Aucune clé de sécurité"
 
-#: data/ui/window.blp:80 src/window.rs:514
+#: data/ui/window.blp:80 src/window.rs:610
 msgid ""
 "Plug in your security key, insert your card into the reader, or place it on "
 "the contactless area."
@@ -131,7 +131,7 @@ msgstr "Toujours demander le PIN"
 msgid "Every use of a passkey needs the PIN"
 msgstr "Chaque utilisation d’un passkey demande le PIN"
 
-#: data/ui/window.blp:134 data/ui/window.blp:326
+#: data/ui/window.blp:134 data/ui/window.blp:437 src/applets.rs:44
 msgid "Passkeys"
 msgstr "Passkeys"
 
@@ -180,50 +180,143 @@ msgstr "Débloquer le PIN"
 msgid "With the PUK"
 msgstr "Avec le PUK"
 
-#: data/ui/window.blp:250
+#: data/ui/window.blp:250 data/ui/window.blp:376
+msgid "Applets"
+msgstr "Applets"
+
+#: data/ui/window.blp:251
+msgid "What is installed on the card"
+msgstr "Ce qui est installé sur la carte"
+
+#: data/ui/window.blp:255
+msgid "No Known Applet"
+msgstr "Aucune applet reconnue"
+
+#: data/ui/window.blp:256
+msgid "FIDO2, OpenPGP and PIV do not answer on this card"
+msgstr "FIDO2, OpenPGP et PIV ne répondent pas sur cette carte"
+
+#: data/ui/window.blp:261
+msgid "Content and Free Space"
+msgstr "Contenu et espace libre"
+
+#: data/ui/window.blp:273
 msgid "Information"
 msgstr "Informations"
 
-#: data/ui/window.blp:254
+#: data/ui/window.blp:277
 msgid "Protocols"
 msgstr "Protocoles"
 
-#: data/ui/window.blp:264
+#: data/ui/window.blp:287
 msgid "Room for Passkeys"
 msgstr "Place pour des passkeys"
 
-#: data/ui/window.blp:273
+#: data/ui/window.blp:296
 msgid "Algorithms"
 msgstr "Algorithmes"
 
-#: data/ui/window.blp:282
+#: data/ui/window.blp:305
 msgid "Extensions"
 msgstr "Extensions"
 
-#: data/ui/window.blp:292
+#: data/ui/window.blp:315
 msgid "AAGUID"
 msgstr "AAGUID"
 
-#: data/ui/window.blp:302
+#: data/ui/window.blp:325
 msgid "Firmware"
 msgstr "Micrologiciel"
 
-#: data/ui/window.blp:311
+#: data/ui/window.blp:334
+msgid "Chip"
+msgstr "Puce"
+
+#: data/ui/window.blp:343 src/window.rs:1414
+msgid "Java Card"
+msgstr "Java Card"
+
+#: data/ui/window.blp:352
+msgid "Administration"
+msgstr "Administration"
+
+#: data/ui/window.blp:361
 msgid "Connection"
 msgstr "Connexion"
 
-#: data/ui/window.blp:350
+#: data/ui/window.blp:390
+msgid "Space"
+msgstr "Espace"
+
+#: data/ui/window.blp:401
+msgid "Free RAM"
+msgstr "Mémoire vive libre"
+
+#: data/ui/window.blp:402
+msgid "Used while applets run, shared between them"
+msgstr "Sert pendant l’utilisation, partagée entre les applets"
+
+#: data/ui/window.blp:415
+msgid "Installed"
+msgstr "Installées"
+
+#: data/ui/window.blp:421 src/admin_keys_dialog.rs:117
+msgid "Admin Keys"
+msgstr "Clés d’administration"
+
+#: data/ui/window.blp:425
+msgid "Key Set"
+msgstr "Jeu de clés"
+
+#: data/ui/window.blp:461
 msgid "No Passkeys"
 msgstr "Aucune passkey"
 
-#: data/ui/window.blp:351
+#: data/ui/window.blp:462
 msgid "Passkeys that sites save on this key will appear here."
 msgstr ""
 "Les passkeys que les sites enregistrent sur cette clé apparaîtront ici."
 
-#: data/ui/window.blp:366
+#: data/ui/window.blp:477
 msgid "_About Sésame"
 msgstr "À _propos de Sésame"
+
+#: src/admin_keys_dialog.rs:35 src/change_pin_dialog.rs:93 src/confirm.rs:98
+#: src/pin_dialog.rs:71
+msgid "_Cancel"
+msgstr "_Annuler"
+
+#: src/admin_keys_dialog.rs:37 src/pin_dialog.rs:49
+msgid "_Unlock"
+msgstr "_Déverrouiller"
+
+#: src/admin_keys_dialog.rs:59
+msgid ""
+"Three keys given by the seller of the card: 32 characters each, sometimes 48 "
+"or 64."
+msgstr ""
+"Trois clés fournies par le vendeur de la carte : 32 caractères chacune, "
+"parfois 48 ou 64."
+
+#: src/admin_keys_dialog.rs:68
+msgid "DEK (or KEK)"
+msgstr "DEK (ou KEK)"
+
+#: src/admin_keys_dialog.rs:80
+msgid ""
+"One attempt per click. After a few wrong keys, the card may refuse all "
+"administration for good, and it does not say how many attempts are left."
+msgstr ""
+"Une seule tentative par clic. Après quelques erreurs, la carte peut refuser "
+"toute administration pour toujours, sans dire combien d’essais il reste."
+
+#: src/admin_keys_dialog.rs:86
+msgid "Try the Public _Factory Keys…"
+msgstr "Essayer les clés d’_usine publiques…"
+
+#: src/admin_keys_dialog.rs:91
+msgid "Forgotten as soon as you leave the applets page."
+msgstr "Oubliées dès que vous quittez la page des applets."
 
 #: src/application.rs:77
 msgid "Manage the PIN and passkeys of your FIDO2 security keys"
@@ -233,6 +326,116 @@ msgstr "Gérez le PIN et les passkeys de vos clés de sécurité FIDO2"
 #: src/application.rs:82
 msgid "translator-credits"
 msgstr "Michaël Guay-Lambert"
+
+#: src/applets.rs:45
+msgid "Signing, encryption and SSH"
+msgstr "Signature, chiffrement et SSH"
+
+#: src/applets.rs:46
+msgid "Smart card sign-in and certificates"
+msgstr "Connexion par carte à puce et certificats"
+
+#: src/applets.rs:117
+#, rust-format
+msgid "API {major}.{minor}"
+msgstr "API {major}.{minor}"
+
+#: src/applets.rs:129
+#, rust-format
+msgid "{whole}.{tenth} kB"
+msgstr "{whole},{tenth} ko"
+
+#: src/applets.rs:137
+msgid "SCP02, triple DES"
+msgstr "SCP02, triple DES"
+
+#: src/applets.rs:138
+msgid "SCP03, AES"
+msgstr "SCP03, AES"
+
+#: src/applets.rs:146
+msgid "Fresh from the factory (OP_READY)"
+msgstr "Sortie d’usine (OP_READY)"
+
+#: src/applets.rs:147
+msgid "Initialized"
+msgstr "Initialisée"
+
+#: src/applets.rs:148 src/window.rs:1349
+msgid "Locked"
+msgstr "Verrouillée"
+
+#: src/applets.rs:149
+msgid "Terminated"
+msgstr "Désactivée pour toujours"
+
+#: src/applets.rs:157
+msgid "Fill in the three keys."
+msgstr "Remplissez les trois clés."
+
+#: src/applets.rs:158
+msgid "Keys are written with the digits 0 to 9 and the letters A to F."
+msgstr "Les clés s’écrivent avec les chiffres 0 à 9 et les lettres A à F."
+
+#: src/applets.rs:159
+msgid "Each key has 32, 48 or 64 characters."
+msgstr "Chaque clé compte 32, 48 ou 64 caractères."
+
+#: src/applets.rs:160
+msgid "The three keys have the same length."
+msgstr "Les trois clés ont la même longueur."
+
+#: src/applets.rs:168
+msgid ""
+"These keys do not match this card. Sésame stopped before presenting them to "
+"the card."
+msgstr ""
+"Ces clés ne correspondent pas à cette carte. Sésame s’est arrêté avant de "
+"les présenter à la carte."
+
+#: src/applets.rs:171
+msgid ""
+"The card refused these keys. This counted as a failed attempt: after a few, "
+"the card may refuse all administration for good."
+msgstr ""
+"La carte a refusé ces clés. C’était une tentative ratée : après quelques-"
+"unes, la carte peut refuser toute administration pour toujours."
+
+#: src/applets.rs:175
+msgid ""
+"The card took the MAC key but could not read what was encrypted with the ENC "
+"key. Check the ENC key."
+msgstr ""
+"La carte a accepté la clé MAC, mais n’a pas pu lire ce qui était chiffré "
+"avec la clé ENC. Vérifiez la clé ENC."
+
+#: src/applets.rs:177
+msgid "The card no longer accepts admin keys."
+msgstr "La carte n’accepte plus de clés d’administration."
+
+#: src/applets.rs:178
+msgid "The card has no keys with this version."
+msgstr "La carte n’a pas de clés de cette version."
+
+#: src/applets.rs:180
+#, rust-format
+msgid "This card's keys have {} characters."
+msgstr "Les clés de cette carte comptent {} caractères."
+
+#: src/applets.rs:182
+msgid "This card uses a secure channel that Sésame does not support yet."
+msgstr ""
+"Cette carte utilise un canal sécurisé que Sésame ne prend pas encore en "
+"charge."
+
+#: src/applets.rs:183
+msgid "This card has no GlobalPlatform security domain."
+msgstr "Cette carte n’a pas de domaine de sécurité GlobalPlatform."
+
+#: src/applets.rs:185
+#, rust-format
+msgid "The card could not complete the request ({})."
+msgstr "La carte n’a pas pu traiter la demande ({})."
 
 #: src/card_pins.rs:43
 msgid "OpenPGP User PIN"
@@ -330,7 +533,7 @@ msgstr[1] "Le nouveau code doit compter au moins {} caractères."
 msgid "The new secret needs {min} to {max} characters."
 msgstr "Le nouveau code doit compter de {min} à {max} caractères."
 
-#: src/card_pins.rs:139 src/window.rs:1355 src/window.rs:1397
+#: src/card_pins.rs:139 src/window.rs:1858 src/window.rs:1900
 msgid "Keep the card in the reader until it is done."
 msgstr "Laissez la carte dans le lecteur jusqu’à la fin."
 
@@ -344,7 +547,7 @@ msgstr ""
 "GnuPG demandera le nouveau PIN pour signer, déchiffrer et s’authentifier."
 
 #: src/card_pins.rs:144 src/card_pins.rs:149 src/card_pins.rs:159
-#: src/window.rs:1306
+#: src/window.rs:1809
 msgid "_Change PIN"
 msgstr "_Changer le PIN"
 
@@ -424,7 +627,7 @@ msgstr "PUK PIV changé"
 msgid "PIV PIN unblocked"
 msgstr "PIN PIV débloqué"
 
-#: src/card_pins.rs:202 src/change_pin_dialog.rs:266 src/window.rs:1276
+#: src/card_pins.rs:202 src/change_pin_dialog.rs:266 src/window.rs:1779
 msgid "Fill in every field."
 msgstr "Remplissez tous les champs."
 
@@ -460,7 +663,7 @@ msgstr ""
 msgid "The smart card service is not available."
 msgstr "Le service de cartes à puce n’est pas disponible."
 
-#: src/card_pins.rs:228 src/window.rs:905
+#: src/card_pins.rs:228 src/window.rs:1080
 msgid ""
 "This card turns PINs into keys before checking them, which Sésame does not "
 "support yet."
@@ -495,10 +698,6 @@ msgid ""
 msgstr ""
 "Trop de PIN incorrects d’affilée. Retirez la carte puis réinsérez-la pour "
 "continuer."
-
-#: src/change_pin_dialog.rs:93 src/confirm.rs:90 src/pin_dialog.rs:71
-msgid "_Cancel"
-msgstr "_Annuler"
 
 #: src/change_pin_dialog.rs:269 src/format.rs:125
 msgid "Enter a new PIN."
@@ -582,7 +781,7 @@ msgstr[1] "Le nouveau PIN doit compter au moins {} caractères."
 msgid "This PIN is too long."
 msgstr "Ce PIN est trop long."
 
-#: src/format.rs:152 src/window.rs:543 src/window.rs:609 src/window.rs:707
+#: src/format.rs:152 src/window.rs:639 src/window.rs:710 src/window.rs:856
 msgid "Reading…"
 msgstr "Lecture…"
 
@@ -614,10 +813,6 @@ msgstr "Déverrouiller les passkeys"
 msgid "Enter the PIN of this security key to show its passkeys."
 msgstr "Saisissez le PIN de cette clé de sécurité pour afficher ses passkeys."
 
-#: src/pin_dialog.rs:49
-msgid "_Unlock"
-msgstr "_Déverrouiller"
-
 #: src/pin_dialog.rs:52 src/pin_dialog.rs:57
 msgid "PIN Required"
 msgstr "PIN requis"
@@ -626,7 +821,7 @@ msgstr "PIN requis"
 msgid "The security key asks for its PIN again before it deletes this passkey."
 msgstr "La clé de sécurité redemande son PIN avant de supprimer cette passkey."
 
-#: src/pin_dialog.rs:54 src/window.rs:1093
+#: src/pin_dialog.rs:54 src/window.rs:1596
 msgid "_Delete"
 msgstr "_Supprimer"
 
@@ -657,47 +852,51 @@ msgid_plural "The PIN has at least {} characters."
 msgstr[0] "Le PIN compte au moins {} caractère."
 msgstr[1] "Le PIN compte au moins {} caractères."
 
-#: src/window.rs:373
+#: src/window.rs:468
 msgid "The security key now always asks for the PIN"
 msgstr "La clé de sécurité demande maintenant toujours le PIN"
 
-#: src/window.rs:375
+#: src/window.rs:470
 msgid "The security key no longer always asks for the PIN"
 msgstr "La clé de sécurité ne demande plus toujours le PIN"
 
-#: src/window.rs:401
+#: src/window.rs:496
 msgid "The card now asks for the PIN for each signature"
 msgstr "La carte demande maintenant le PIN pour chaque signature"
 
-#: src/window.rs:403
+#: src/window.rs:498
 msgid "The card now asks for the PIN only once"
 msgstr "La carte ne demande maintenant le PIN qu’une seule fois"
 
-#: src/window.rs:444
+#: src/window.rs:539
 msgid "PIN changed"
 msgstr "PIN changé"
 
-#: src/window.rs:444
+#: src/window.rs:539
 msgid "PIN set"
 msgstr "PIN défini"
 
-#: src/window.rs:452
+#: src/window.rs:547
 msgid "Passkey deleted"
 msgstr "Passkey supprimée"
 
-#: src/window.rs:588
+#: src/window.rs:687
 msgid "USB Security Key"
 msgstr "Clé de sécurité USB"
 
-#: src/window.rs:655
+#: src/window.rs:794
 msgid "The security key was removed. Its passkeys are no longer shown."
 msgstr "La clé de sécurité a été retirée. Ses passkeys ne sont plus affichées."
 
-#: src/window.rs:676
+#: src/window.rs:798
+msgid "The card was removed. Its admin keys are forgotten."
+msgstr "La carte a été retirée. Ses clés d’administration sont oubliées."
+
+#: src/window.rs:821
 msgid "Smart Card Service Unavailable"
 msgstr "Service de cartes à puce indisponible"
 
-#: src/window.rs:678
+#: src/window.rs:823
 msgid ""
 "Sésame cannot reach pcscd. Check that the pcscd service is installed and "
 "running."
@@ -705,57 +904,192 @@ msgstr ""
 "Sésame ne parvient pas à joindre pcscd. Vérifiez que le service pcscd est "
 "installé et démarré."
 
-#: src/window.rs:820
+#: src/window.rs:866
+msgid "No known applet"
+msgstr "Aucune applet reconnue"
+
+#: src/window.rs:994
 msgid "Cannot Read This Card"
 msgstr "Impossible de lire cette carte"
 
-#: src/window.rs:870
+#: src/window.rs:1045
 msgid "A PIN is needed to see them"
 msgstr "Un PIN est nécessaire pour les afficher"
 
-#: src/window.rs:872
+#: src/window.rs:1047
 msgid "Unlock with the PIN to see them"
 msgstr "Déverrouillez avec le PIN pour les afficher"
 
-#: src/window.rs:874
+#: src/window.rs:1049
 msgid "Unavailable until the PIN can be used again"
 msgstr "Indisponible tant que le PIN ne peut pas être utilisé"
 
 #. Group descriptions are parsed as markup.
-#: src/window.rs:899
+#: src/window.rs:1074
 #, rust-format
 msgid "Version {version} · serial {serial}"
 msgstr "Version {version} · nº de série {serial}"
 
-#: src/window.rs:988
+#: src/window.rs:1118
+#, rust-format
+msgid "{} free. The card shows its content only with its admin keys"
+msgstr ""
+"{} libres. La carte ne montre son contenu qu’avec ses clés d’administration"
+
+#: src/window.rs:1120
+msgid "The card shows them only with its admin keys"
+msgstr "La carte ne les montre qu’avec ses clés d’administration"
+
+#: src/window.rs:1125
+#, rust-format
+msgid "{maker}, type {type}"
+msgstr "{maker}, type {type}"
+
+#: src/window.rs:1133 src/window.rs:2030
+#, rust-format
+msgid "Version {}"
+msgstr "Version {}"
+
+#: src/window.rs:1134 src/window.rs:1137
+msgid "Not given by the card"
+msgstr "Non indiquée par la carte"
+
+#: src/window.rs:1136
+msgid "Known after unlocking"
+msgstr "Connue au déverrouillage"
+
+#: src/window.rs:1145
+msgid "Locked: only its security domain answers"
+msgstr "Verrouillée : seul son domaine de sécurité répond"
+
+#: src/window.rs:1149
+msgid "Protocol and state known after unlocking"
+msgstr "Protocole et état connus au déverrouillage"
+
+#: src/window.rs:1202
+msgid "Try the Public Factory Keys?"
+msgstr "Essayer les clés d’usine publiques ?"
+
+#: src/window.rs:1204
+msgid ""
+"Many cards leave the factory with publicly known test keys, 40 41 42 … 4F. "
+"If this card has other keys, the attempt may count against its limit."
+msgstr ""
+"Beaucoup de cartes sortent d’usine avec des clés de test connues de tous, 40 "
+"41 42 … 4F. Si cette carte a d’autres clés, la tentative peut compter dans "
+"sa limite."
+
+#: src/window.rs:1207
+msgid "_Try Them"
+msgstr "_Les essayer"
+
+#: src/window.rs:1303
+#, rust-format
+msgid "○ Free {}"
+msgstr "○ Libre {}"
+
+#: src/window.rs:1304
+#, rust-format
+msgid "{} free"
+msgstr "{} libres"
+
+#: src/window.rs:1308
+msgid ""
+"The free space is read from the card. Sizes marked ≈ are estimates: the card "
+"gives neither them nor its total capacity."
+msgstr ""
+"L’espace libre est lu sur la carte. Les tailles marquées ≈ sont estimées : "
+"la carte ne les donne pas, ni sa capacité totale."
+
+#: src/window.rs:1312
+msgid ""
+"The free space is read from the card, which does not give its total capacity."
+msgstr "L’espace libre est lu sur la carte, qui n’indique pas sa capacité totale."
+
+#: src/window.rs:1319
+msgid "Free Space Not Reported"
+msgstr "Espace libre non indiqué"
+
+#: src/window.rs:1322
+msgid "This card does not say how much memory is free, nor its total capacity."
+msgstr "Cette carte n’indique ni sa mémoire libre ni sa capacité totale."
+
+#: src/window.rs:1333
+msgid "No Applets"
+msgstr "Aucune applet"
+
+#: src/window.rs:1334
+msgid "Nothing is installed on this card yet"
+msgstr "Rien n’est encore installé sur cette carte"
+
+#: src/window.rs:1352
+msgid "Unknown applet"
+msgstr "Applet inconnue"
+
+#: src/window.rs:1370
+msgid "System Packages"
+msgstr "Paquets du système"
+
+#: src/window.rs:1372
+#, rust-format
+msgid "{} package that comes with the card, not changeable here"
+msgid_plural "{} packages that come with the card, not changeable here"
+msgstr[0] "{} paquet fourni avec la carte, non modifiable ici"
+msgstr[1] "{} paquets fournis avec la carte, non modifiables ici"
+
+#: src/window.rs:1386
+msgid "Other Packages"
+msgstr "Autres paquets"
+
+#: src/window.rs:1388
+#, rust-format
+msgid "{} package without an applet of its own"
+msgid_plural "{} packages without an applet of their own"
+msgstr[0] "{} paquet sans applet à lui"
+msgstr[1] "{} paquets sans applet à eux"
+
+#: src/window.rs:1408
+#, rust-format
+msgid "Set {version} · {protocol}"
+msgstr "Jeu {version} · {protocol}"
+
+#: src/window.rs:1415
+msgid "Not listed by the card"
+msgstr "Non indiquée par la carte"
+
+#: src/window.rs:1422
+msgid "Card State"
+msgstr "État de la carte"
+
+#: src/window.rs:1491
 msgid "Unknown Site"
 msgstr "Site inconnu"
 
-#: src/window.rs:1003
+#: src/window.rs:1506
 msgid "Unnamed Account"
 msgstr "Compte sans nom"
 
-#: src/window.rs:1014
+#: src/window.rs:1517
 msgid "Delete Passkey"
 msgstr "Supprimer la passkey"
 
-#: src/window.rs:1019
+#: src/window.rs:1522
 #, rust-format
 msgid "Delete the passkey of {account} for {site}"
 msgstr "Supprimer la passkey de {account} pour {site}"
 
-#: src/window.rs:1056
+#: src/window.rs:1559
 #, rust-format
 msgid "{} passkey"
 msgid_plural "{} passkeys"
 msgstr[0] "{} passkey"
 msgstr[1] "{} passkeys"
 
-#: src/window.rs:1086
+#: src/window.rs:1589
 msgid "Delete Passkey?"
 msgstr "Supprimer la passkey ?"
 
-#: src/window.rs:1088
+#: src/window.rs:1591
 #, rust-format
 msgid ""
 "The passkey of “{account}” for {site} will be erased from the security key. "
@@ -764,15 +1098,15 @@ msgstr ""
 "La passkey de « {account} » pour {site} sera effacée de la clé de sécurité. "
 "Vous ne pourrez plus vous connecter à {site} avec elle."
 
-#: src/window.rs:1264
+#: src/window.rs:1767
 msgid "The current PIN is not valid."
 msgstr "Le PIN actuel n’est pas valide."
 
-#: src/window.rs:1301
+#: src/window.rs:1804
 msgid "Change the PIN?"
 msgstr "Changer le PIN ?"
 
-#: src/window.rs:1303
+#: src/window.rs:1806
 msgid ""
 "From now on, the security key will only accept the new PIN. Keep the card in "
 "the reader until it is done."
@@ -780,11 +1114,11 @@ msgstr ""
 "Désormais, la clé de sécurité n’acceptera que le nouveau PIN. Laissez la "
 "carte dans le lecteur jusqu’à la fin."
 
-#: src/window.rs:1311
+#: src/window.rs:1814
 msgid "Set the PIN?"
 msgstr "Définir le PIN ?"
 
-#: src/window.rs:1313
+#: src/window.rs:1816
 msgid ""
 "Sites will ask for this PIN when you use the security key. Keep the card in "
 "the reader until it is done."
@@ -792,28 +1126,28 @@ msgstr ""
 "Les sites demanderont ce PIN quand vous utiliserez la clé de sécurité. "
 "Laissez la carte dans le lecteur jusqu’à la fin."
 
-#: src/window.rs:1316
+#: src/window.rs:1819
 msgid "_Set PIN"
 msgstr "_Définir le PIN"
 
-#: src/window.rs:1358
+#: src/window.rs:1861
 msgid "Always Ask for the PIN?"
 msgstr "Toujours demander le PIN ?"
 
-#: src/window.rs:1359
+#: src/window.rs:1862
 msgid "Every use of a passkey will need the PIN of the security key."
 msgstr ""
 "Chaque utilisation d’un passkey demandera le PIN de la clé de sécurité."
 
-#: src/window.rs:1360
+#: src/window.rs:1863
 msgid "_Always Ask"
 msgstr "_Toujours demander"
 
-#: src/window.rs:1365
+#: src/window.rs:1868
 msgid "Stop Always Asking for the PIN?"
 msgstr "Ne plus toujours demander le PIN ?"
 
-#: src/window.rs:1369
+#: src/window.rs:1872
 msgid ""
 "Sites that do not ask for verification could then use some passkeys without "
 "the PIN. On a security key without a button, that can happen without you "
@@ -823,27 +1157,27 @@ msgstr ""
 "certains passkeys sans le PIN. Sur une clé de sécurité sans bouton, cela "
 "peut arriver sans que vous le remarquiez."
 
-#: src/window.rs:1373
+#: src/window.rs:1876
 msgid "_Stop Asking"
 msgstr "_Ne plus demander"
 
-#: src/window.rs:1400
+#: src/window.rs:1903
 msgid "Ask for the PIN for Each Signature?"
 msgstr "Demander le PIN pour chaque signature ?"
 
-#: src/window.rs:1401
+#: src/window.rs:1904
 msgid "GnuPG will ask for the user PIN every time the card signs."
 msgstr "GnuPG demandera le PIN utilisateur chaque fois que la carte signe."
 
-#: src/window.rs:1402
+#: src/window.rs:1905
 msgid "_Ask Each Time"
 msgstr "_Demander chaque fois"
 
-#: src/window.rs:1407
+#: src/window.rs:1910
 msgid "Ask for the PIN Only Once?"
 msgstr "Ne demander le PIN qu’une fois ?"
 
-#: src/window.rs:1410
+#: src/window.rs:1913
 msgid ""
 "Once the user PIN is entered, the card will sign without asking again until "
 "it is removed."
@@ -851,6 +1185,6 @@ msgstr ""
 "Une fois le PIN utilisateur saisi, la carte signera sans le redemander "
 "jusqu’à ce qu’on la retire."
 
-#: src/window.rs:1412
+#: src/window.rs:1915
 msgid "_Ask Once"
 msgstr "_Demander une fois"

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Writes to a card that the user approved.
+//! Writes to a card that the user approved, and other requests that
+//! cannot be taken back.
 //!
 //! The worker only accepts writes wrapped in [`Confirmed`], and only
 //! [`ask`] can wrap one, after the user picked the affirmative answer of a
@@ -63,6 +64,13 @@ pub struct AlwaysUvChange {
 pub struct SignaturePinChange {
     pub device_id: DeviceId,
     pub each_signature: bool,
+}
+
+/// Trying the publicly known factory keys of GlobalPlatform on a card.
+/// It writes nothing, but a wrong attempt counts against the card's
+/// limit, so it needs the user's approval like a write.
+pub struct TestKeyTrial {
+    pub device_id: DeviceId,
 }
 
 /// The question a confirmation dialog asks.

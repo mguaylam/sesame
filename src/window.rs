@@ -8,18 +8,25 @@ use adw::subclass::prelude::*;
 use ctap2::hid::HidDevice;
 use ctap2::pcsc::Reader;
 use ctap2::{AuthenticatorInfo, CredentialId, Pin, PinRetries};
+use globalplatform::info::{KeyKind, Reported};
+use globalplatform::{AdminView, CardInfo, StaticKeys};
 use gtk::{gio, glib};
 use iso7816::Secret;
 
+use crate::admin_keys_dialog::AdminKeysDialog;
+use crate::applets;
 use crate::card_pins::{self, CardApps, CardPinKind};
 use crate::change_pin_dialog::{Attempts, ChangePinDialog, Typed};
 use crate::config::APP_ID;
-use crate::confirm::{self, AlwaysUvChange, CardPinWrite, Confirmed, Deletion, PinChange, Question, SignaturePinChange};
+use crate::confirm::{
+    self, AlwaysUvChange, CardPinWrite, Confirmed, Deletion, PinChange, Question, SignaturePinChange, TestKeyTrial,
+};
 use crate::device::DeviceId;
 use crate::format;
 use crate::i18n::gettext;
 use crate::pin_dialog::{self, PinDialog, Purpose};
 use crate::service::{Event, Operation, Passkeys, Request, Service};
+use crate::space_bar::{Segment, SpaceBar};
 
 /// A security key, as the window knows it.
 struct Device {
@@ -73,8 +80,14 @@ impl PendingSetting {
 
 enum DeviceState {
     Opening,
-    /// `info` is `None` for a card without FIDO but with OpenPGP or PIV.
-    Ready { info: Option<Box<AuthenticatorInfo>>, retries: Option<PinRetries>, apps: CardApps },
+    /// `info` is `None` for a card without FIDO. `admin` is what the
+    /// card's security domain lets anyone read, if it has one.
+    Ready {
+        info: Option<Box<AuthenticatorInfo>>,
+        retries: Option<PinRetries>,
+        apps: CardApps,
+        admin: Option<Box<CardInfo>>,
+    },
     Failed { message: String },
 }
 
@@ -149,6 +162,38 @@ mod imp {
         #[template_child]
         pub reader_row: TemplateChild<adw::ActionRow>,
         #[template_child]
+        pub admin_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        pub blank_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub content_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub chip_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub java_card_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub administration_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub applets_nav_page: TemplateChild<adw::NavigationPage>,
+        #[template_child]
+        pub applets_banner: TemplateChild<adw::Banner>,
+        #[template_child]
+        pub space_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        pub space_box: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub ram_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub ram_label: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub installed_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        pub packages_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        pub keys_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        pub keyset_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
         pub passkeys_nav_page: TemplateChild<adw::NavigationPage>,
         #[template_child]
         pub passkeys_stack: TemplateChild<gtk::Stack>,
@@ -185,6 +230,15 @@ mod imp {
         pub readers_known: Cell<bool>,
         /// An approved deletion waiting for the PIN.
         pub pending_deletion: RefCell<Option<Confirmed<Deletion>>>,
+        /// The open admin keys dialog and its device.
+        pub admin_dialog: RefCell<Option<(DeviceId, Rc<AdminKeysDialog>)>>,
+        /// The card whose content is on the applets page, as last read.
+        pub admin_view: RefCell<Option<(DeviceId, Box<AdminView>)>>,
+        /// The rows filled in from the registry, to remove on the next
+        /// read.
+        pub admin_rows: RefCell<Vec<(adw::PreferencesGroup, gtk::Widget)>>,
+        pub space_bar: OnceCell<SpaceBar>,
+        pub space_text: OnceCell<(gtk::Label, gtk::Label, gtk::Label)>,
     }
 
     #[glib::object_subclass]
@@ -272,6 +326,11 @@ impl SesameWindow {
             self,
             move |_| window.ask_for_pin()
         ));
+        imp.content_row.connect_activated(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| window.ask_for_admin_keys()
+        ));
         imp.pin_row.connect_activated(glib::clone!(
             #[weak(rename_to = window)]
             self,
@@ -308,6 +367,9 @@ impl SesameWindow {
                 if page == &*window.imp().passkeys_nav_page {
                     window.lock();
                 }
+                if page == &*window.imp().applets_nav_page {
+                    window.forget_admin();
+                }
             }
         ));
     }
@@ -336,8 +398,30 @@ impl SesameWindow {
             Event::Readers(readers) => self.update_readers(readers),
             Event::HidDevices(keys) => self.update_hid(keys),
             Event::ServiceUnavailable => self.service_unavailable(),
-            Event::Opened { device_id, info, retries, apps } => {
-                self.set_state(&device_id, DeviceState::Ready { info, retries, apps });
+            Event::Opened { device_id, info, retries, apps, admin } => {
+                self.set_state(&device_id, DeviceState::Ready { info, retries, apps, admin });
+            }
+            Event::AdminUnlocked { device_id, view } => {
+                if let Some(dialog) = self.admin_dialog_for(&device_id) {
+                    dialog.close();
+                } else if self.imp().admin_view.borrow().as_ref().is_none_or(|(id, _)| *id != device_id) {
+                    // The dialog was cancelled while the card was busy.
+                    self.send(Request::AdminForget(device_id));
+                    return;
+                }
+                self.show_admin_view(device_id, view);
+            }
+            Event::AdminFailed { device_id, error } => {
+                let message = applets::error_message(&error);
+                match self.admin_dialog_for(&device_id) {
+                    Some(dialog) => dialog.fail(&message),
+                    None => {
+                        self.toast(&message);
+                        if self.imp().admin_view.borrow().as_ref().is_some_and(|(id, _)| *id == device_id) {
+                            self.imp().device_view.pop_to_tag("overview");
+                        }
+                    }
+                }
             }
             Event::CardStatus { device_id, apps } => {
                 if let Some((kind, dialog)) = self.card_dialog_for(&device_id) {
@@ -702,9 +786,16 @@ impl SesameWindow {
         if let Some((_, dialog)) = self.card_dialog_for(device_id) {
             dialog.close();
         }
+        if let Some(dialog) = self.admin_dialog_for(device_id) {
+            dialog.close();
+        }
         if imp.unlocked.borrow().as_ref() == Some(device_id) {
             imp.device_view.pop_to_tag("overview");
             self.toast(&gettext("The security key was removed. Its passkeys are no longer shown."));
+        }
+        if imp.admin_view.borrow().as_ref().is_some_and(|(id, _)| id == device_id) {
+            imp.device_view.pop_to_tag("overview");
+            self.toast(&gettext("The card was removed. Its admin keys are forgotten."));
         }
         if imp.selected.borrow().as_ref() == Some(device_id) {
             imp.selected.replace(None);
@@ -772,7 +863,7 @@ impl SesameWindow {
                     if apps.piv.is_some() {
                         names.push("PIV");
                     }
-                    names.join(" · ")
+                    if names.is_empty() { gettext("No known applet") } else { names.join(" · ") }
                 }
                 DeviceState::Failed { message } => message.clone(),
             });
@@ -905,9 +996,10 @@ impl SesameWindow {
                     .set_description(Some(&glib::markup_escape_text(message)));
                 imp.overview_stack.set_visible_child_name("message");
             }
-            DeviceState::Ready { info, retries, apps } => {
+            DeviceState::Ready { info, retries, apps, admin } => {
                 self.show_info(device, info.as_deref(), *retries);
                 self.show_card_apps(apps);
+                self.show_admin(info.is_none() && apps.is_empty(), admin.as_deref());
                 imp.overview_stack.set_visible_child_name("device");
             }
         }
@@ -1009,6 +1101,334 @@ impl SesameWindow {
             ] {
                 show(row, kind, true);
             }
+        }
+    }
+
+    /// Shows what the security domain lets anyone read, on the overview.
+    fn show_admin(&self, blank: bool, admin: Option<&CardInfo>) {
+        let imp = self.imp();
+        imp.admin_group.set_visible(admin.is_some());
+        imp.blank_row.set_visible(blank && admin.is_some());
+        let rows = [&imp.chip_row, &imp.java_card_row, &imp.administration_row];
+        let Some(info) = admin else {
+            rows.iter().for_each(|row| row.set_visible(false));
+            return;
+        };
+        imp.content_row.set_subtitle(&match info.resources.given().and_then(|r| r.free_persistent) {
+            Some(free) => gettext("{} free. The card shows its content only with its admin keys")
+                .replace("{}", &applets::kilobytes(free)),
+            None => gettext("The card shows them only with its admin keys"),
+        });
+
+        let chip = info.cplc.given().map(|cplc| {
+            let maker = cplc.fabricator_name().map_or_else(|| format!("{:04X}", cplc.ic_fabricator), str::to_owned);
+            gettext("{maker}, type {type}").replace("{maker}", &maker).replace("{type}", &format!("{:04X}", cplc.ic_type))
+        });
+        imp.chip_row.set_visible(chip.is_some());
+        imp.chip_row.set_subtitle(chip.as_deref().unwrap_or_default());
+
+        imp.java_card_row.set_visible(true);
+        imp.java_card_row.set_subtitle(&match &info.recognition {
+            Reported::Given(recognition) => match recognition.java_card {
+                Some(version) => gettext("Version {}").replace("{}", &version.to_string()),
+                None => gettext("Not given by the card"),
+            },
+            Reported::Refused => gettext("Known after unlocking"),
+            Reported::NotGiven => gettext("Not given by the card"),
+        });
+
+        imp.administration_row.set_visible(true);
+        let protocols = info.recognition.given().map(|r| {
+            r.protocols.iter().map(|p| format!("SCP{:02X}", p.scp)).collect::<Vec<_>>().join(", ")
+        });
+        imp.administration_row.set_subtitle(&if info.locked {
+            gettext("Locked: only its security domain answers")
+        } else {
+            match protocols.filter(|p| !p.is_empty()) {
+                Some(protocols) => protocols,
+                None => gettext("Protocol and state known after unlocking"),
+            }
+        });
+    }
+
+    fn admin_dialog_for(&self, device_id: &DeviceId) -> Option<Rc<AdminKeysDialog>> {
+        match &*self.imp().admin_dialog.borrow() {
+            Some((r, dialog)) if r == device_id => Some(dialog.clone()),
+            _ => None,
+        }
+    }
+
+    /// Opens the dialog that asks for the admin keys of the selected card.
+    fn ask_for_admin_keys(&self) {
+        let imp = self.imp();
+        let Some(device_id) = imp.selected.borrow().clone() else { return };
+        let dialog = AdminKeysDialog::new(
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                #[strong]
+                device_id,
+                #[upgrade_or]
+                Ok(()),
+                move |[enc, mac, dek]| {
+                    let keys = StaticKeys::from_hex(&enc, &mac, &dek).map_err(applets::key_message)?;
+                    window.send(Request::AdminUnlock { device_id: device_id.clone(), keys });
+                    Ok(())
+                }
+            ),
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                #[strong]
+                device_id,
+                move || window.confirm_test_keys(&device_id)
+            ),
+        );
+        dialog.connect_closed(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move || {
+                window.imp().admin_dialog.take();
+            }
+        ));
+        imp.admin_dialog.replace(Some((device_id, dialog.clone())));
+        dialog.present(self);
+    }
+
+    /// Asks whether to try the public factory keys, and tries them once if
+    /// so.
+    fn confirm_test_keys(&self, device_id: &DeviceId) {
+        let question = Question {
+            heading: gettext("Try the Public Factory Keys?"),
+            body: gettext(
+                "Many cards leave the factory with publicly known test keys, 40 41 42 … 4F. \
+                 If this card has other keys, the attempt may count against its limit.",
+            ),
+            action: gettext("_Try Them"),
+            destructive: false,
+        };
+        confirm::ask(
+            self,
+            question,
+            TestKeyTrial { device_id: device_id.clone() },
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |trial: Confirmed<TestKeyTrial>| {
+                    if let Some(dialog) = window.admin_dialog_for(&trial.get().device_id) {
+                        dialog.set_busy();
+                    }
+                    window.send(Request::AdminUnlockTestKeys(trial));
+                }
+            ),
+        );
+    }
+
+    /// Hides the content of the card and makes the worker forget its keys.
+    fn forget_admin(&self) {
+        let imp = self.imp();
+        self.clear_admin_rows();
+        if let Some((device_id, _)) = imp.admin_view.take() {
+            self.send(Request::AdminForget(device_id));
+        }
+    }
+
+    fn clear_admin_rows(&self) {
+        for (group, widget) in self.imp().admin_rows.take() {
+            group.remove(&widget);
+        }
+    }
+
+    fn add_admin_row(&self, group: &adw::PreferencesGroup, widget: &impl IsA<gtk::Widget>) {
+        group.add(widget);
+        self.imp().admin_rows.borrow_mut().push((group.clone(), widget.clone().upcast()));
+    }
+
+    /// The bar and its labels, made once.
+    fn space_widgets(&self) -> (&SpaceBar, &(gtk::Label, gtk::Label, gtk::Label)) {
+        let imp = self.imp();
+        let label = |classes: &[&str]| {
+            gtk::Label::builder()
+                .xalign(0.0)
+                .wrap(true)
+                .css_classes(classes.to_vec())
+                .build()
+        };
+        let labels = imp.space_text.get_or_init(|| {
+            let headline = label(&["title-2", "numeric"]);
+            let legend = label(&["numeric"]);
+            legend.set_use_markup(true);
+            let note = label(&["dim-label", "caption"]);
+            (headline, legend, note)
+        });
+        let bar = imp.space_bar.get_or_init(|| {
+            let bar = SpaceBar::new();
+            imp.space_box.append(&labels.0);
+            imp.space_box.append(bar.widget());
+            imp.space_box.append(&labels.1);
+            imp.space_box.append(&labels.2);
+            bar
+        });
+        (bar, labels)
+    }
+
+    /// Shows what the card holds, as read through a secure channel.
+    fn show_admin_view(&self, device_id: DeviceId, view: Box<AdminView>) {
+        let imp = self.imp();
+        self.clear_admin_rows();
+        let registry = &view.registry;
+        let applets = applets::applets(registry);
+
+        // Space.
+        let (bar, (headline, legend, note)) = self.space_widgets();
+        let free = view.resources.given().and_then(|r| r.free_persistent);
+        match free {
+            Some(free) => {
+                let mut segments = Vec::new();
+                let mut parts = Vec::new();
+                for applet in &applets {
+                    if let Some(size) = applets::applet_size(applet) {
+                        let name = applets::Known::from_instance(&applet.aid)
+                            .map_or_else(|| applets::hex(&applet.aid), |k| k.name().to_owned());
+                        let colour = SpaceBar::colour(segments.len());
+                        parts.push(format!(
+                            "<span foreground=\"{colour}\">●</span> {} ≈ {}",
+                            glib::markup_escape_text(&name),
+                            applets::kilobytes(size)
+                        ));
+                        segments.push(Segment { bytes: size, free: false });
+                    }
+                }
+                segments.push(Segment { bytes: free, free: true });
+                parts.push(gettext("○ Free {}").replace("{}", &applets::kilobytes(free)));
+                headline.set_label(&gettext("{} free").replace("{}", &applets::kilobytes(free)));
+                legend.set_markup(&parts.join("    "));
+                note.set_label(&if segments.len() > 1 {
+                    gettext(
+                        "The free space is read from the card. Sizes marked ≈ are estimates: the card gives \
+                         neither them nor its total capacity.",
+                    )
+                } else {
+                    gettext("The free space is read from the card, which does not give its total capacity.")
+                });
+                bar.set(segments, &headline.label());
+                bar.widget().set_visible(true);
+                legend.set_visible(true);
+            }
+            None => {
+                headline.set_label(&gettext("Free Space Not Reported"));
+                legend.set_visible(false);
+                bar.widget().set_visible(false);
+                note.set_label(&gettext("This card does not say how much memory is free, nor its total capacity."));
+            }
+        }
+        let free_ram = view.resources.given().and_then(|r| r.free_transient);
+        imp.ram_row.set_visible(free_ram.is_some());
+        imp.ram_label.set_label(&free_ram.map(applets::kilobytes).unwrap_or_default());
+
+        // Applets.
+        if applets.is_empty() {
+            let row = adw::ActionRow::builder()
+                .use_markup(false)
+                .title(gettext("No Applets"))
+                .subtitle(gettext("Nothing is installed on this card yet"))
+                .build();
+            self.add_admin_row(&imp.installed_group, &row);
+        }
+        for applet in &applets {
+            let known = applets::Known::from_instance(&applet.aid);
+            let row = adw::ActionRow::builder()
+                .use_markup(false)
+                .title(known.map_or_else(|| applets::hex(&applet.aid), |k| k.name().to_owned()))
+                .build();
+            let mut details = Vec::new();
+            if let Some(known) = known {
+                details.push(known.purpose());
+            }
+            if applet.locked() {
+                details.push(gettext("Locked"));
+            }
+            if known.is_none() {
+                details.push(gettext("Unknown applet"));
+            }
+            row.set_subtitle(&details.join(" · "));
+            if let Some(size) = applets::applet_size(applet) {
+                let label = gtk::Label::builder()
+                    .label(format!("≈ {}", applets::kilobytes(size)))
+                    .css_classes(["dim-label", "numeric"])
+                    .build();
+                row.add_suffix(&label);
+            }
+            self.add_admin_row(&imp.installed_group, &row);
+        }
+
+        // Packages.
+        let platform = applets::platform_packages(registry);
+        if !platform.is_empty() {
+            let expander = adw::ExpanderRow::builder()
+                .use_markup(false)
+                .title(gettext("System Packages"))
+                .subtitle(format::plural(
+                    "{} package that comes with the card, not changeable here",
+                    "{} packages that come with the card, not changeable here",
+                    platform.len() as u64,
+                ))
+                .build();
+            for package in platform {
+                expander.add_row(&package_row(package));
+            }
+            self.add_admin_row(&imp.packages_group, &expander);
+        }
+        let others = applets::other_packages(registry);
+        if !others.is_empty() {
+            let expander = adw::ExpanderRow::builder()
+                .use_markup(false)
+                .title(gettext("Other Packages"))
+                .subtitle(format::plural(
+                    "{} package without an applet of its own",
+                    "{} packages without an applet of their own",
+                    others.len() as u64,
+                ))
+                .build();
+            for package in others {
+                expander.add_row(&package_row(package));
+            }
+            self.add_admin_row(&imp.packages_group, &expander);
+        }
+
+        // Keys and card.
+        let mut algorithm = applets::protocol(view.protocol);
+        if let Some(key) = view.keys.given().and_then(|keys| keys.iter().find(|k| k.version == view.key_version))
+            && let Some(component) = key.components.first()
+            && component.kind == KeyKind::Aes
+        {
+            algorithm = format!("{algorithm}-{}", u32::from(component.length) * 8);
+        }
+        imp.keyset_row.set_subtitle(
+            &gettext("Set {version} · {protocol}")
+                .replace("{version}", &format!("{:02X}", view.key_version))
+                .replace("{protocol}", &algorithm),
+        );
+        let java_card = adw::ActionRow::builder()
+            .use_markup(false)
+            .title(gettext("Java Card"))
+            .subtitle(applets::java_card(registry).unwrap_or_else(|| gettext("Not listed by the card")))
+            .css_classes(["property"])
+            .build();
+        self.add_admin_row(&imp.keys_group, &java_card);
+        if let Some(state) = registry.card_life_cycle.and_then(applets::life_cycle) {
+            let row = adw::ActionRow::builder()
+                .use_markup(false)
+                .title(gettext("Card State"))
+                .subtitle(state)
+                .css_classes(["property"])
+                .build();
+            self.add_admin_row(&imp.keys_group, &row);
+        }
+
+        imp.admin_view.replace(Some((device_id, view)));
+        if imp.device_view.visible_page().as_ref() != Some(&*imp.applets_nav_page) {
+            imp.device_view.push_by_tag("applets");
         }
     }
 
@@ -1591,9 +2011,23 @@ impl SesameWindow {
         let imp = self.imp();
         imp.overview_banner.set_revealed(writing);
         imp.passkeys_banner.set_revealed(writing);
+        imp.applets_banner.set_revealed(writing);
     }
 
     fn toast(&self, message: &str) {
         self.imp().toast_overlay.add_toast(adw::Toast::new(&glib::markup_escape_text(message)));
     }
+}
+
+/// A row for a package: its AID and version.
+fn package_row(package: &globalplatform::registry::LoadFile) -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
+        .use_markup(false)
+        .title(applets::hex(&package.aid))
+        .subtitle_selectable(true)
+        .build();
+    if let Some((major, minor)) = package.version {
+        row.set_subtitle(&gettext("Version {}").replace("{}", &format!("{major}.{minor}")));
+    }
+    row
 }
