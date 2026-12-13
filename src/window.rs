@@ -1845,6 +1845,22 @@ impl SesameWindow {
         }
     }
 
+    /// Puts a clicked switch back once its handlers have run.
+    ///
+    /// Setting it back from inside its own `notify::active` handler does not
+    /// stick: the row hears the old value again from the main loop, takes
+    /// it for another click and asks again, forever, one new dialog each
+    /// time, until memory runs out.
+    fn put_back_switch(&self, row: &adw::SwitchRow, active: bool) {
+        glib::idle_add_local_once(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            #[weak]
+            row,
+            move || window.sync_switch(&row, active)
+        ));
+    }
+
     /// The switch was clicked: put it back, since it shows what the card
     /// says, and ask whether to change the setting.
     fn always_uv_toggled(&self) {
@@ -1853,7 +1869,7 @@ impl SesameWindow {
             return;
         }
         let on = imp.always_uv_row.is_active();
-        self.sync_switch(&imp.always_uv_row, !on);
+        self.put_back_switch(&imp.always_uv_row, !on);
         let Some(device_id) = imp.selected.borrow().clone() else { return };
         let keep = gettext("Keep the card in the reader until it is done.");
         let question = if on {
@@ -1895,7 +1911,7 @@ impl SesameWindow {
             return;
         }
         let each_signature = imp.openpgp_signature_row.is_active();
-        self.sync_switch(&imp.openpgp_signature_row, !each_signature);
+        self.put_back_switch(&imp.openpgp_signature_row, !each_signature);
         let Some(device_id) = imp.selected.borrow().clone() else { return };
         let keep = gettext("Keep the card in the reader until it is done.");
         let question = if each_signature {
