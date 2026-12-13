@@ -26,7 +26,7 @@ use ctap2::{
 };
 
 use globalplatform::keys::TEST_KEY;
-use globalplatform::{AdminView, CardInfo, StaticKeys, install};
+use globalplatform::{AdminView, CardInfo, StaticKeys, install, key_change};
 use iso7816::{Card, PcscCard, openpgp, piv};
 
 use crate::card_pins::{CardApps, CardPinKind};
@@ -34,7 +34,8 @@ use iso7816::Secret;
 
 use crate::catalogue::Entry;
 use crate::confirm::{
-    AlwaysUvChange, AppletInstall, AppletRemoval, CardPinWrite, Confirmed, Deletion, PinChange, SignaturePinChange, TestKeyTrial,
+    AlwaysUvChange, AppletInstall, AppletRemoval, CardPinWrite, Confirmed, Deletion, KeyChange, PinChange, SignaturePinChange,
+    TestKeyTrial,
 };
 use crate::demo::{self, DemoCard};
 use crate::device::DeviceId;
@@ -72,6 +73,8 @@ pub enum Request {
     /// Install an applet with the admin keys given last, in one secure
     /// channel.
     InstallApplet(Confirmed<AppletInstall>),
+    /// Replace the admin keys, then check the new ones.
+    ChangeAdminKeys(Confirmed<KeyChange>),
     /// Delete an applet or a package with the admin keys given last.
     RemoveApplet(Confirmed<AppletRemoval>),
     /// Disconnect, dropping the PIN token.
@@ -105,6 +108,11 @@ pub enum Event {
     AppletInstalled { device_id: DeviceId, entry: &'static Entry, view: Box<AdminView> },
     /// Installing an applet failed.
     AppletInstallFailed { device_id: DeviceId, entry: &'static Entry, failure: install::Failure },
+    /// The admin keys were replaced and proved; `view` is the card read
+    /// with the new ones.
+    AdminKeysChanged { device_id: DeviceId, view: Box<AdminView>, old_set_remains: bool },
+    /// Replacing the admin keys failed.
+    AdminKeysChangeFailed { device_id: DeviceId, failure: key_change::Failure },
     /// An applet or package was deleted; `view` is the card read again.
     AppletRemoved { device_id: DeviceId, name: String, view: Box<AdminView> },
     /// Deleting an applet or package failed.
@@ -396,6 +404,7 @@ impl Worker {
             }
             Request::InstallApplet(install) => Some(self.install_applet(install)),
             Request::RemoveApplet(removal) => Some(self.remove_applet(removal)),
+            Request::ChangeAdminKeys(change) => Some(self.change_admin_keys(change)),
             Request::CardStatus(device_id) => {
                 let apps = self.card_apps(&device_id);
                 Some(Event::CardStatus { device_id, apps })
@@ -503,6 +512,40 @@ impl Worker {
             Err(failure) => {
                 log::debug!("installing an applet failed: {failure}");
                 Event::AppletInstallFailed { device_id, entry, failure }
+            }
+        }
+    }
+
+    /// Replaces the admin keys with those of `change`. The new keys are
+    /// kept only once proved; if the card took them without proving them,
+    /// both sets are forgotten.
+    fn change_admin_keys(&mut self, change: Confirmed<KeyChange>) -> Event {
+        let KeyChange { device_id, keys } = change.into_inner();
+        let scp02_i = self.scp02_i(&device_id);
+        let result = match (self.cards.get_mut(&device_id), self.admin_keys.get(&device_id)) {
+            (Some(card), Some(current)) => {
+                card.transaction(|card| Ok::<_, iso7816::Error>(key_change::change_keys(card, current, keys, scp02_i)))
+                    .unwrap_or_else(|error| Err(key_change::Failure::NothingChanged(error.into())))
+            }
+            _ => Err(key_change::Failure::NothingChanged(globalplatform::Error::Malformed(
+                "the admin keys were forgotten",
+            ))),
+        };
+        match result {
+            Ok(changed) => {
+                self.admin_keys.insert(device_id.clone(), changed.keys);
+                Event::AdminKeysChanged {
+                    device_id,
+                    view: Box::new(changed.view),
+                    old_set_remains: changed.old_set_remains,
+                }
+            }
+            Err(failure) => {
+                log::debug!("changing the admin keys failed: {failure:?}");
+                if matches!(failure, key_change::Failure::Unverified(_)) {
+                    self.admin_keys.remove(&device_id);
+                }
+                Event::AdminKeysChangeFailed { device_id, failure }
             }
         }
     }

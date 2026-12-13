@@ -99,7 +99,7 @@ pub(crate) fn tdes_ecb_encrypt(key: &[u8], data: &[u8]) -> Zeroizing<Vec<u8>> {
 }
 
 /// Triple DES (two keys) ECB decryption of aligned data.
-#[cfg(test)]
+#[cfg(any(test, feature = "demo"))]
 pub(crate) fn tdes_ecb_decrypt(key: &[u8], data: &[u8]) -> Zeroizing<Vec<u8>> {
     let cipher = tdes(key);
     let mut out = Zeroizing::new(data.to_vec());

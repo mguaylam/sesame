@@ -12,7 +12,7 @@ use std::cell::RefCell;
 
 use adw::prelude::*;
 use ctap2::{CredentialId, Pin};
-use globalplatform::CapFile;
+use globalplatform::{CapFile, StaticKeys};
 use iso7816::Secret;
 
 use crate::card_pins::CardPinKind;
@@ -86,6 +86,13 @@ pub struct AppletRemoval {
     pub aid: Vec<u8>,
     /// Whether to delete the package's instances with it.
     pub related: bool,
+}
+
+/// Replacing the admin keys of a card. Losing the new keys makes the card
+/// impossible to administer.
+pub struct KeyChange {
+    pub device_id: DeviceId,
+    pub keys: StaticKeys,
 }
 
 /// Installing an applet: loading its package and creating its instance.

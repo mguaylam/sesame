@@ -126,7 +126,6 @@ struct Channel {
     enc: Vec<u8>,
     mac: Vec<u8>,
     /// The session DEK (SCP02) or the static one (SCP03).
-    #[expect(dead_code, reason = "first used by the key change")]
     dek: Vec<u8>,
     host_cryptogram: Vec<u8>,
     authenticated: bool,
@@ -172,6 +171,11 @@ pub struct FakeIsd {
     pub refuse_install: Option<u16>,
     /// A LOAD block, by number, answered with this status word.
     pub refuse_load_block: Option<(u8, u16)>,
+    /// The status word PUT KEY answers instead of 9000.
+    pub refuse_put_key: Option<u16>,
+    /// Whether PUT KEY stores a MAC key other than the one sent, while
+    /// answering the check values of what was sent.
+    pub garble_put_key: bool,
     channel: Option<Channel>,
     status_cursor: usize,
     /// The package being loaded and the blocks received.
@@ -207,6 +211,8 @@ impl FakeIsd {
             free_persistent: 123_772,
             refuse_install: None,
             refuse_load_block: None,
+            refuse_put_key: None,
+            garble_put_key: false,
             status_cursor: 0,
             loading: None,
         }
@@ -423,6 +429,7 @@ impl FakeIsd {
             0xe6 => self.install(p1, data),
             0xe8 => self.load(p1, p2, data),
             0xe4 => self.delete(p2, data),
+            0xd8 => self.put_key(p1, p2, data),
             _ => reply(&[], 0x6d00),
         }
     }
@@ -521,6 +528,58 @@ impl FakeIsd {
             rest = &tail[size..];
         }
         (version, modules)
+    }
+
+    /// PUT KEY of a whole key set: decrypts the keys with the channel's
+    /// DEK, checks their check values, and replaces the set.
+    fn put_key(&mut self, p1: u8, p2: u8, data: &[u8]) -> iso7816::Result<Response> {
+        if let Some(sw) = self.refuse_put_key {
+            return reply(&[], sw);
+        }
+        let (Some(channel), Some(scp)) = (self.channel.as_ref(), self.scp.as_ref()) else {
+            return reply(&[], 0x6985);
+        };
+        if p2 != 0x81 || (p1 != 0 && p1 != scp.version) || (p1 == 0 && scp.version != 0xff) {
+            return reply(&[], 0x6a80);
+        }
+        let Some((&version, mut rest)) = data.split_first() else { return reply(&[], 0x6a80) };
+        let mut keys = Vec::new();
+        let mut checks = vec![version];
+        for _ in 0..3 {
+            let key = match rest {
+                [0x88, length, key_length, tail @ ..] if tail.len() + 1 >= usize::from(*length) && *length > 0 => {
+                    let (encrypted, tail) = tail.split_at(usize::from(*length) - 1);
+                    rest = tail;
+                    let mut key = crypto::aes_cbc_decrypt(&channel.dek, &[0; 16], encrypted).to_vec();
+                    key.truncate(usize::from(*key_length));
+                    key
+                }
+                [0x80, length, tail @ ..] if tail.len() >= usize::from(*length) => {
+                    let (encrypted, tail) = tail.split_at(usize::from(*length));
+                    rest = tail;
+                    crypto::tdes_ecb_decrypt(&channel.dek, encrypted).to_vec()
+                }
+                _ => return reply(&[], 0x6a80),
+            };
+            let expected = if scp.scp == 3 {
+                crypto::aes_encrypt(&key, &[0x01; 16])[..3].to_vec()
+            } else {
+                crypto::tdes_ecb_encrypt(&key, &[0; 8])[..3].to_vec()
+            };
+            match rest {
+                [3, a, b, c, tail @ ..] if [*a, *b, *c] == expected[..] => rest = tail,
+                _ => return reply(&[], 0x6a80),
+            }
+            checks.extend_from_slice(&expected);
+            keys.push(key);
+        }
+        let scp = self.scp.as_mut().expect("checked above");
+        let [enc, mut mac, dek]: [Vec<u8>; 3] = keys.try_into().expect("three keys");
+        if self.garble_put_key {
+            mac[0] ^= 1;
+        }
+        (scp.enc, scp.mac, scp.dek, scp.version) = (enc, mac, dek, version);
+        reply(&checks, 0x9000)
     }
 
     /// DELETE of an instance, or of a package with its instances when P2

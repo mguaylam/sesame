@@ -34,7 +34,7 @@ FIDO2Applet or SmartPGP from their files, and removes applets.
 - Change the PIV PIN and PUK, and unblock the PIN
 - With a Java Card's admin keys (SCP02 or SCP03), see its applets, packages
   and free memory, check a FIDO2Applet or SmartPGP file against the card,
-  install it, and remove applets
+  install it, remove applets, and replace the admin keys with random ones
 - Follow keys and cards as they come and go, contact and contactless
 - Show a card once even when a bridge such as
   [fido2-hid-bridge](https://github.com/BryanJacobs/fido2-hid-bridge) also
@@ -63,6 +63,10 @@ every passkey on the card.
   card's cryptogram is checked before Sésame authenticates, which stops most
   wrong keys before they count as an attempt; the cryptogram does not cover
   every key, so some wrong keys still cost one.
+- New admin keys are drawn at random and shown once. They replace the old
+  ones only after you paste the DEK back from where you saved it, and only
+  count as changed once a new secure channel opened with them; if that
+  fails, Sésame says to keep both sets.
 - A removal says what it erases before you confirm. Removing FIDO2, or
   anything Sésame cannot install again, such as a package that came with
   the card, needs a box ticked first. When an installation fails, Sésame

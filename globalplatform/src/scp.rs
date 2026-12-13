@@ -317,7 +317,6 @@ impl<'c> Session<'c> {
 
     /// Encrypts a new key with the data encryption key, as PUT KEY wants
     /// it, and gives its check value.
-    #[cfg_attr(not(test), expect(dead_code, reason = "first used by the key change"))]
     pub(crate) fn encrypt_key(&self, key: &[u8]) -> (Zeroizing<Vec<u8>>, [u8; 3]) {
         match &self.state {
             State::Scp02 { dek, .. } => {
