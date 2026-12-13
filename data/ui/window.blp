@@ -413,6 +413,21 @@ template $SesameWindow: Adw.ApplicationWindow {
 
                 Adw.PreferencesGroup installed_group {
                   title: _("Installed");
+
+                  header-suffix: Button install_button {
+                    valign: center;
+                    tooltip-text: _("Open an applet file to check it against this card");
+
+                    child: Adw.ButtonContent {
+                      icon-name: "list-add-symbolic";
+                      label: _("_Add…");
+                      use-underline: true;
+                    };
+
+                    styles [
+                      "flat",
+                    ]
+                  };
                 }
 
                 Adw.PreferencesGroup packages_group {}

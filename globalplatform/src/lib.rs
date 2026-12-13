@@ -16,6 +16,8 @@
 #![warn(missing_docs)]
 
 mod apdu;
+pub mod cap;
+pub mod compat;
 mod crypto;
 mod error;
 pub mod info;
@@ -26,7 +28,9 @@ pub mod scp;
 #[doc(hidden)]
 pub mod testing;
 mod tlv;
+mod zip;
 
+pub use cap::{CapError, CapFile};
 pub use error::{Error, Result};
 pub use info::{CardInfo, Reported, read_info};
 pub use keys::{KeyError, StaticKeys};

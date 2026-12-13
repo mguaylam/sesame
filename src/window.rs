@@ -9,12 +9,14 @@ use ctap2::hid::HidDevice;
 use ctap2::pcsc::Reader;
 use ctap2::{AuthenticatorInfo, CredentialId, Pin, PinRetries};
 use globalplatform::info::{KeyKind, Reported};
-use globalplatform::{AdminView, CardInfo, StaticKeys};
+use globalplatform::cap::MAX_FILE_SIZE;
+use globalplatform::{AdminView, CapError, CapFile, CardInfo, StaticKeys, compat};
 use gtk::{gio, glib};
 use iso7816::Secret;
 
 use crate::admin_keys_dialog::AdminKeysDialog;
-use crate::applets;
+use crate::applet_file_dialog::AppletFileDialog;
+use crate::{applets, catalogue};
 use crate::card_pins::{self, CardApps, CardPinKind};
 use crate::change_pin_dialog::{Attempts, ChangePinDialog, Typed};
 use crate::config::APP_ID;
@@ -178,6 +180,8 @@ mod imp {
         #[template_child]
         pub applets_banner: TemplateChild<adw::Banner>,
         #[template_child]
+        pub install_button: TemplateChild<gtk::Button>,
+        #[template_child]
         pub space_group: TemplateChild<adw::PreferencesGroup>,
         #[template_child]
         pub space_box: TemplateChild<gtk::Box>,
@@ -325,6 +329,11 @@ impl SesameWindow {
             #[weak(rename_to = window)]
             self,
             move |_| window.ask_for_pin()
+        ));
+        imp.install_button.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| window.choose_applet_file()
         ));
         imp.content_row.connect_activated(glib::clone!(
             #[weak(rename_to = window)]
@@ -1272,6 +1281,63 @@ impl SesameWindow {
         (bar, labels)
     }
 
+    /// Asks for an applet file through the file chooser portal, then shows
+    /// whether it fits the card.
+    fn choose_applet_file(&self) {
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some(&gettext("Java Card Applets")));
+        filter.add_suffix("cap");
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        let dialog = gtk::FileDialog::builder()
+            .title(gettext("Open an Applet File"))
+            .modal(true)
+            .filters(&filters)
+            .default_filter(&filter)
+            .build();
+        glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            async move {
+                // Dismissing the chooser is not an error worth showing.
+                let Ok(file) = dialog.open_future(Some(&window)).await else { return };
+                match read_applet_file(&file).await {
+                    Ok(cap) => window.show_applet_file(&cap),
+                    Err(message) => window.toast(&message),
+                }
+            }
+        ));
+    }
+
+    /// Shows an applet file against the card whose content is shown.
+    fn show_applet_file(&self, cap: &CapFile) {
+        let view = self.imp().admin_view.borrow();
+        // The page was left while the file was read.
+        let Some((_, view)) = view.as_ref() else { return };
+        let Some(entry) = catalogue::find(cap) else {
+            let (major, minor) = cap.package.version;
+            let names: Vec<&str> = catalogue::ENTRIES.iter().map(|entry| entry.name).collect();
+            let dialog = adw::AlertDialog::builder()
+                .heading(gettext("Unknown Applet"))
+                .body(
+                    gettext(
+                        "Sésame installs only the builds of applets it recognizes, so that it can say what they do \
+                         and what removing them erases: {names}. This file, package {aid} version {version}, is not \
+                         one of them.",
+                    )
+                    .replace("{names}", &names.join(", "))
+                    .replace("{aid}", &applets::hex(&cap.package.aid))
+                    .replace("{version}", &format!("{major}.{minor}")),
+                )
+                .build();
+            dialog.add_response("close", &gettext("_Close"));
+            dialog.present(Some(self));
+            return;
+        };
+        let findings = compat::check(cap, view, Some(entry.installed_size));
+        AppletFileDialog::new(entry, cap, &findings).present(self);
+    }
+
     /// Shows what the card holds, as read through a secure channel.
     fn show_admin_view(&self, device_id: DeviceId, view: Box<AdminView>) {
         let imp = self.imp();
@@ -2017,6 +2083,19 @@ impl SesameWindow {
     fn toast(&self, message: &str) {
         self.imp().toast_overlay.add_toast(adw::Toast::new(&glib::markup_escape_text(message)));
     }
+}
+
+/// Reads an applet file, refusing one too large before loading it.
+async fn read_applet_file(file: &gio::File) -> Result<CapFile, String> {
+    let info = file
+        .query_info_future(gio::FILE_ATTRIBUTE_STANDARD_SIZE, gio::FileQueryInfoFlags::NONE, glib::Priority::DEFAULT)
+        .await
+        .map_err(|error| error.message().to_owned())?;
+    if usize::try_from(info.size()).is_ok_and(|size| size > MAX_FILE_SIZE) {
+        return Err(applets::cap_error_message(&CapError::TooLarge));
+    }
+    let (bytes, _) = file.load_contents_future().await.map_err(|error| error.message().to_owned())?;
+    CapFile::parse(&bytes).map_err(|error| applets::cap_error_message(&error))
 }
 
 /// A row for a package: its AID and version.

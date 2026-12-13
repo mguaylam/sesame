@@ -3,6 +3,7 @@ data/io.github.mguaylam.Sesame.gschema.xml
 data/io.github.mguaylam.Sesame.metainfo.xml.in
 data/ui/window.blp
 src/admin_keys_dialog.rs
+src/applet_file_dialog.rs
 src/application.rs
 src/applets.rs
 src/card_pins.rs
