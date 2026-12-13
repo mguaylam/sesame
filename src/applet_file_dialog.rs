@@ -3,6 +3,8 @@
 //! Shows an applet file that Sésame recognized, and whether it can go on
 //! the card.
 
+use std::rc::Rc;
+
 use adw::prelude::*;
 use globalplatform::CapFile;
 use globalplatform::compat::{self, Finding, Level};
@@ -12,13 +14,30 @@ use crate::catalogue::Entry;
 use crate::i18n::gettext;
 
 /// The dialog about an applet file.
+///
+/// Its Install button, offered only when nothing blocks, calls
+/// `on_install`, which asks for confirmation and sends the request. The
+/// dialog then waits for [`AppletFileDialog::fail`] or
+/// [`AppletFileDialog::close`].
 pub struct AppletFileDialog {
     dialog: adw::Dialog,
+    install: gtk::Button,
+    spinner: adw::Spinner,
+    error: gtk::Label,
 }
 
 impl AppletFileDialog {
-    pub fn new(entry: &Entry, cap: &CapFile, findings: &[Finding]) -> Self {
+    pub fn new(entry: &Entry, cap: &CapFile, findings: &[Finding], on_install: impl Fn() + 'static) -> Rc<Self> {
         let header = adw::HeaderBar::new();
+        let install = gtk::Button::builder()
+            .label(gettext("_Install"))
+            .use_underline(true)
+            .css_classes(["suggested-action"])
+            .visible(compat::overall(findings) != Level::Blocking)
+            .build();
+        let spinner = adw::Spinner::builder().visible(false).build();
+        header.pack_end(&install);
+        header.pack_end(&spinner);
         let page = adw::PreferencesPage::new();
 
         let (icon, class, title, description) = match compat::overall(findings) {
@@ -53,6 +72,9 @@ impl AppletFileDialog {
         };
         status.append(&label(title, &["title-2"]));
         status.append(&label(description, &["dim-label"]));
+        let error = label(String::new(), &["error"]);
+        error.set_visible(false);
+        status.append(&error);
         let status_group = adw::PreferencesGroup::new();
         status_group.add(&status);
         page.add(&status_group);
@@ -107,10 +129,40 @@ impl AppletFileDialog {
             .content_height(640)
             .child(&view)
             .build();
-        Self { dialog }
+        let this = Rc::new(Self { dialog, install, spinner, error });
+        this.install.connect_clicked(move |_| on_install());
+        this
     }
 
     pub fn present(&self, parent: &impl IsA<gtk::Widget>) {
         self.dialog.present(Some(parent));
+    }
+
+    pub fn close(&self) {
+        self.dialog.force_close();
+    }
+
+    pub fn connect_closed(&self, callback: impl Fn() + 'static) {
+        self.dialog.connect_closed(move |_| callback());
+    }
+
+    /// Shows that the card is being written: the dialog cannot be closed
+    /// until it answers.
+    pub fn set_busy(&self) {
+        self.install.set_sensitive(false);
+        self.spinner.set_visible(true);
+        self.error.set_visible(false);
+        self.dialog.set_can_close(false);
+    }
+
+    /// Shows why the installation failed. The checks no longer hold once
+    /// the card was written to, so the Install button goes away: trying
+    /// again means opening the file again.
+    pub fn fail(&self, message: &str) {
+        self.spinner.set_visible(false);
+        self.install.set_visible(false);
+        self.error.set_label(message);
+        self.error.set_visible(true);
+        self.dialog.set_can_close(true);
     }
 }

@@ -86,7 +86,6 @@ fn read_length(data: &[u8]) -> Result<(usize, &[u8])> {
 }
 
 /// Encodes one data object.
-#[cfg(any(test, feature = "demo"))]
 pub(crate) fn encode(tag: u32, value: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(value.len() + 6);
     let tag_bytes = tag.to_be_bytes();
@@ -98,7 +97,6 @@ pub(crate) fn encode(tag: u32, value: &[u8]) -> Vec<u8> {
 }
 
 /// Appends a BER length.
-#[cfg(any(test, feature = "demo"))]
 pub(crate) fn encode_length(out: &mut Vec<u8>, length: usize) {
     match length {
         0..=0x7f => out.push(length as u8),

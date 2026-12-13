@@ -10,7 +10,7 @@ use ctap2::pcsc::Reader;
 use ctap2::{AuthenticatorInfo, CredentialId, Pin, PinRetries};
 use globalplatform::info::{KeyKind, Reported};
 use globalplatform::cap::MAX_FILE_SIZE;
-use globalplatform::{AdminView, CapError, CapFile, CardInfo, StaticKeys, compat};
+use globalplatform::{AdminView, CapError, CapFile, CardInfo, StaticKeys, compat, install};
 use gtk::{gio, glib};
 use iso7816::Secret;
 
@@ -20,8 +20,9 @@ use crate::{applets, catalogue};
 use crate::card_pins::{self, CardApps, CardPinKind};
 use crate::change_pin_dialog::{Attempts, ChangePinDialog, Typed};
 use crate::config::APP_ID;
+use crate::catalogue::Factory;
 use crate::confirm::{
-    self, AlwaysUvChange, CardPinWrite, Confirmed, Deletion, PinChange, Question, SignaturePinChange, TestKeyTrial,
+    self, AlwaysUvChange, AppletInstall, CardPinWrite, Confirmed, Deletion, PinChange, Question, SignaturePinChange, TestKeyTrial,
 };
 use crate::device::DeviceId;
 use crate::format;
@@ -236,6 +237,10 @@ mod imp {
         pub pending_deletion: RefCell<Option<Confirmed<Deletion>>>,
         /// The open admin keys dialog and its device.
         pub admin_dialog: RefCell<Option<(DeviceId, Rc<AdminKeysDialog>)>>,
+        pub applet_dialog: RefCell<Option<(DeviceId, Rc<AppletFileDialog>)>>,
+        /// Whether the card was written to since it was unlocked: its page
+        /// is read again when the keys are forgotten.
+        pub card_changed: Cell<bool>,
         /// The card whose content is on the applets page, as last read.
         pub admin_view: RefCell<Option<(DeviceId, Box<AdminView>)>>,
         /// The rows filled in from the registry, to remove on the next
@@ -419,6 +424,38 @@ impl SesameWindow {
                     return;
                 }
                 self.show_admin_view(device_id, view);
+            }
+            Event::AppletInstalled { device_id, entry, view } => {
+                self.set_writing(false);
+                self.imp().card_changed.set(true);
+                if let Some(dialog) = self.applet_dialog_for(&device_id) {
+                    dialog.close();
+                }
+                if self.imp().admin_view.borrow().as_ref().is_some_and(|(id, _)| *id == device_id) {
+                    self.show_admin_view(device_id, view);
+                }
+                self.invite_to_change_factory_state(entry);
+            }
+            Event::AppletInstallFailed { device_id, entry, failure } => {
+                self.set_writing(false);
+                if failure.step == install::Step::Refresh {
+                    // Installed, but the card could not be read again.
+                    if let Some(dialog) = self.applet_dialog_for(&device_id) {
+                        dialog.close();
+                    }
+                    self.imp().card_changed.set(true);
+                    self.toast(&gettext("{} was installed, but the card could not be read again.").replace("{}", entry.name));
+                    self.imp().device_view.pop_to_tag("overview");
+                    return;
+                }
+                if failure.cleanup != install::Cleanup::NotNeeded {
+                    self.imp().card_changed.set(true);
+                }
+                let message = applets::install_failure_message(&failure);
+                match self.applet_dialog_for(&device_id) {
+                    Some(dialog) => dialog.fail(&message),
+                    None => self.toast(&message),
+                }
             }
             Event::AdminFailed { device_id, error } => {
                 let message = applets::error_message(&error);
@@ -796,6 +833,9 @@ impl SesameWindow {
             dialog.close();
         }
         if let Some(dialog) = self.admin_dialog_for(device_id) {
+            dialog.close();
+        }
+        if let Some(dialog) = self.applet_dialog_for(device_id) {
             dialog.close();
         }
         if imp.unlocked.borrow().as_ref() == Some(device_id) {
@@ -1238,8 +1278,99 @@ impl SesameWindow {
         let imp = self.imp();
         self.clear_admin_rows();
         if let Some((device_id, _)) = imp.admin_view.take() {
-            self.send(Request::AdminForget(device_id));
+            self.send(Request::AdminForget(device_id.clone()));
+            if imp.card_changed.take() {
+                self.reopen(&device_id);
+            }
         }
+    }
+
+    /// Reads a card again, as when it is inserted.
+    fn reopen(&self, device_id: &DeviceId) {
+        let known = self.imp().devices.borrow_mut().iter_mut().find(|d| d.device_id == *device_id).map(|device| {
+            device.state = DeviceState::Opening;
+            device.row.set_subtitle(&gettext("Reading…"));
+        });
+        if known.is_some() {
+            self.send(Request::Open(device_id.clone()));
+            self.show_selected();
+        }
+    }
+
+    fn applet_dialog_for(&self, device_id: &DeviceId) -> Option<Rc<AppletFileDialog>> {
+        match &*self.imp().applet_dialog.borrow() {
+            Some((id, dialog)) if id == device_id => Some(dialog.clone()),
+            _ => None,
+        }
+    }
+
+    /// Asks to confirm the installation of `cap`, then sends it.
+    fn confirm_install(&self, device_id: &DeviceId, entry: &'static catalogue::Entry, cap: &CapFile) {
+        let instance = match catalogue::instance_aid(entry, cap) {
+            Ok(instance) => instance,
+            Err(error) => return self.toast(&applets::error_message(&error)),
+        };
+        let question = Question {
+            heading: gettext("Install {}?").replace("{}", entry.name),
+            body: gettext(
+                "It takes about {size} of the card's memory. Keep the card in the reader until it is done. If the \
+                 card refuses it, Sésame removes what it loaded.",
+            )
+            .replace("{size}", &applets::kilobytes(entry.installed_size)),
+            action: gettext("_Install"),
+            destructive: false,
+        };
+        let install = AppletInstall { device_id: device_id.clone(), entry, cap: cap.clone(), instance };
+        confirm::ask(
+            self,
+            question,
+            install,
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |install: Confirmed<AppletInstall>| {
+                    let Some(dialog) = window.applet_dialog_for(&install.get().device_id) else { return };
+                    dialog.set_busy();
+                    window.set_writing(true);
+                    window.send(Request::InstallApplet(install));
+                }
+            ),
+        );
+    }
+
+    /// Says what to change right after an installation.
+    fn invite_to_change_factory_state(&self, entry: &catalogue::Entry) {
+        let body = match entry.factory {
+            Factory::NoPin => gettext(
+                "It has no PIN yet: until one is set, anyone holding the card can use it. Set a PIN from the card's \
+                 page.",
+            ),
+            Factory::Pins { user, admin } => gettext(
+                "Its PINs are the public factory ones: {user} for the user PIN and {admin} for the admin PIN. Change \
+                 both from the card's page before using it.",
+            )
+            .replace("{user}", user)
+            .replace("{admin}", admin),
+        };
+        let dialog = adw::AlertDialog::builder()
+            .heading(gettext("{} Installed").replace("{}", entry.name))
+            .body(body)
+            .build();
+        dialog.add_responses(&[("later", &gettext("_Later")), ("card", &gettext("_Go to the Card"))]);
+        dialog.set_response_appearance("card", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("card"));
+        dialog.set_close_response("later");
+        dialog.connect_response(
+            Some("card"),
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |_, _| {
+                    window.imp().device_view.pop_to_tag("overview");
+                }
+            ),
+        );
+        dialog.present(Some(self));
     }
 
     fn clear_admin_rows(&self) {
@@ -1311,9 +1442,9 @@ impl SesameWindow {
 
     /// Shows an applet file against the card whose content is shown.
     fn show_applet_file(&self, cap: &CapFile) {
-        let view = self.imp().admin_view.borrow();
+        let view_guard = self.imp().admin_view.borrow();
         // The page was left while the file was read.
-        let Some((_, view)) = view.as_ref() else { return };
+        let Some((view_id, view)) = view_guard.as_ref() else { return };
         let Some(entry) = catalogue::find(cap) else {
             let (major, minor) = cap.package.version;
             let names: Vec<&str> = catalogue::ENTRIES.iter().map(|entry| entry.name).collect();
@@ -1335,7 +1466,31 @@ impl SesameWindow {
             return;
         };
         let findings = compat::check(cap, view, Some(entry.installed_size));
-        AppletFileDialog::new(entry, cap, &findings).present(self);
+        let device_id = view_id.clone();
+        drop(view_guard);
+        let dialog = AppletFileDialog::new(
+            entry,
+            cap,
+            &findings,
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                #[strong]
+                device_id,
+                #[strong]
+                cap,
+                move || window.confirm_install(&device_id, entry, &cap)
+            ),
+        );
+        dialog.connect_closed(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move || {
+                window.imp().applet_dialog.take();
+            }
+        ));
+        self.imp().applet_dialog.replace(Some((device_id, dialog.clone())));
+        dialog.present(self);
     }
 
     /// Shows what the card holds, as read through a secure channel.

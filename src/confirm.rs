@@ -12,9 +12,11 @@ use std::cell::RefCell;
 
 use adw::prelude::*;
 use ctap2::{CredentialId, Pin};
+use globalplatform::CapFile;
 use iso7816::Secret;
 
 use crate::card_pins::CardPinKind;
+use crate::catalogue::Entry;
 use crate::device::DeviceId;
 use crate::i18n::gettext;
 
@@ -71,6 +73,15 @@ pub struct SignaturePinChange {
 /// limit, so it needs the user's approval like a write.
 pub struct TestKeyTrial {
     pub device_id: DeviceId,
+}
+
+/// Installing an applet: loading its package and creating its instance.
+pub struct AppletInstall {
+    pub device_id: DeviceId,
+    pub entry: &'static Entry,
+    pub cap: CapFile,
+    /// The AID of the new instance.
+    pub instance: Vec<u8>,
 }
 
 /// The question a confirmation dialog asks.
