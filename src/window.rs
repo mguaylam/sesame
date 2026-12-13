@@ -31,7 +31,6 @@ use crate::format;
 use crate::i18n::gettext;
 use crate::pin_dialog::{self, PinDialog, Purpose};
 use crate::service::{Event, Operation, Passkeys, Request, Service};
-use crate::space_bar::{Segment, SpaceBar};
 
 /// A security key, as the window knows it.
 struct Device {
@@ -195,6 +194,8 @@ mod imp {
         #[template_child]
         pub installed_group: TemplateChild<adw::PreferencesGroup>,
         #[template_child]
+        pub available_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
         pub packages_group: TemplateChild<adw::PreferencesGroup>,
         #[template_child]
         pub keys_group: TemplateChild<adw::PreferencesGroup>,
@@ -256,8 +257,7 @@ mod imp {
         /// The rows filled in from the registry, to remove on the next
         /// read.
         pub admin_rows: RefCell<Vec<(adw::PreferencesGroup, gtk::Widget)>>,
-        pub space_bar: OnceCell<SpaceBar>,
-        pub space_text: OnceCell<(gtk::Label, gtk::Label, gtk::Label)>,
+        pub space_text: OnceCell<(gtk::Label, gtk::Label)>,
     }
 
     #[glib::object_subclass]
@@ -1400,13 +1400,21 @@ impl SesameWindow {
             Ok(instance) => instance,
             Err(error) => return self.toast(&applets::error_message(&error)),
         };
-        let question = Question {
-            heading: gettext("Install {}?").replace("{}", entry.name),
-            body: gettext(
+        let body = match entry.installed_size {
+            Some(size) => gettext(
                 "It takes about {size} of the card's memory. Keep the card in the reader until it is done. If the \
                  card refuses it, Sésame removes what it loaded.",
             )
-            .replace("{size}", &applets::kilobytes(entry.installed_size)),
+            .replace("{size}", &applets::kilobytes(size)),
+            None => gettext(
+                "It takes at least {size} of the card's memory. Keep the card in the reader until it is done. If \
+                 the card refuses it, Sésame removes what it loaded.",
+            )
+            .replace("{size}", &applets::kilobytes(cap.load_file().len() as u32)),
+        };
+        let question = Question {
+            heading: gettext("Install {}?").replace("{}", entry.name),
+            body,
             action: gettext("_Install"),
             destructive: false,
         };
@@ -1521,6 +1529,40 @@ impl SesameWindow {
         );
     }
 
+    /// A button that opens the release page of a recognized applet in the
+    /// browser, through the portal: Sésame itself has no network access.
+    fn release_button(&self, entry: &'static catalogue::Entry) -> gtk::Button {
+        let button = gtk::Button::builder()
+            .label(gettext("_Get"))
+            .use_underline(true)
+            .valign(gtk::Align::Center)
+            .tooltip_text(gettext("Open the release page of {}").replace("{}", entry.name))
+            .build();
+        let failed = gettext("The release page could not be opened.");
+        button.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                let failed = failed.clone();
+                gtk::UriLauncher::new(entry.release_page).launch(
+                    Some(&window),
+                    gio::Cancellable::NONE,
+                    glib::clone!(
+                        #[weak]
+                        window,
+                        move |result| {
+                            if let Err(error) = result {
+                                log::debug!("opening a release page failed: {error}");
+                                window.toast(&failed);
+                            }
+                        }
+                    ),
+                );
+            }
+        ));
+        button
+    }
+
     /// A button that asks to remove an applet or a package.
     fn remove_button(&self, removal: AppletRemoval, kind: applets::RemovalKind) -> gtk::Button {
         // Sésame can put back only a whole package it recognizes.
@@ -1609,7 +1651,7 @@ impl SesameWindow {
     }
 
     /// The bar and its labels, made once.
-    fn space_widgets(&self) -> (&SpaceBar, &(gtk::Label, gtk::Label, gtk::Label)) {
+    fn space_widgets(&self) -> &(gtk::Label, gtk::Label) {
         let imp = self.imp();
         let label = |classes: &[&str]| {
             gtk::Label::builder()
@@ -1618,22 +1660,13 @@ impl SesameWindow {
                 .css_classes(classes.to_vec())
                 .build()
         };
-        let labels = imp.space_text.get_or_init(|| {
+        imp.space_text.get_or_init(|| {
             let headline = label(&["title-2", "numeric"]);
-            let legend = label(&["numeric"]);
-            legend.set_use_markup(true);
             let note = label(&["dim-label", "caption"]);
-            (headline, legend, note)
-        });
-        let bar = imp.space_bar.get_or_init(|| {
-            let bar = SpaceBar::new();
-            imp.space_box.append(&labels.0);
-            imp.space_box.append(bar.widget());
-            imp.space_box.append(&labels.1);
-            imp.space_box.append(&labels.2);
-            bar
-        });
-        (bar, labels)
+            imp.space_box.append(&headline);
+            imp.space_box.append(&note);
+            (headline, note)
+        })
     }
 
     /// Asks for an applet file through the file chooser portal, then shows
@@ -1671,7 +1704,7 @@ impl SesameWindow {
         let Some((view_id, view)) = view_guard.as_ref() else { return };
         let Some(entry) = catalogue::find(cap) else {
             let (major, minor) = cap.package.version;
-            let names: Vec<&str> = catalogue::ENTRIES.iter().map(|entry| entry.name).collect();
+            let names: Vec<&str> = catalogue::projects().map(|entry| entry.name).collect();
             let dialog = adw::AlertDialog::builder()
                 .heading(gettext("Unknown Applet"))
                 .body(
@@ -1689,7 +1722,7 @@ impl SesameWindow {
             dialog.present(Some(self));
             return;
         };
-        let findings = compat::check(cap, view, Some(entry.installed_size));
+        let findings = compat::check(cap, view, entry.installed_size);
         let device_id = view_id.clone();
         drop(view_guard);
         let dialog = AppletFileDialog::new(
@@ -1724,46 +1757,18 @@ impl SesameWindow {
         let registry = &view.registry;
         let applets = applets::applets(registry);
 
-        // Space.
-        let (bar, (headline, legend, note)) = self.space_widgets();
-        let free = view.resources.given().and_then(|r| r.free_persistent);
-        match free {
+        // Space: only what the card says. It does not say what each
+        // applet takes, nor its total capacity.
+        let (headline, note) = self.space_widgets();
+        match view.resources.given().and_then(|r| r.free_persistent) {
             Some(free) => {
-                let mut segments = Vec::new();
-                let mut parts = Vec::new();
-                for applet in &applets {
-                    if let Some(size) = applets::applet_size(applet) {
-                        let name = applets::Known::from_instance(&applet.aid)
-                            .map_or_else(|| applets::hex(&applet.aid), |k| k.name().to_owned());
-                        let colour = SpaceBar::colour(segments.len());
-                        parts.push(format!(
-                            "<span foreground=\"{colour}\">●</span> {} ≈ {}",
-                            glib::markup_escape_text(&name),
-                            applets::kilobytes(size)
-                        ));
-                        segments.push(Segment { bytes: size, free: false });
-                    }
-                }
-                segments.push(Segment { bytes: free, free: true });
-                parts.push(gettext("○ Free {}").replace("{}", &applets::kilobytes(free)));
                 headline.set_label(&gettext("{} free").replace("{}", &applets::kilobytes(free)));
-                legend.set_markup(&parts.join("    "));
-                note.set_label(&if segments.len() > 1 {
-                    gettext(
-                        "The free space is read from the card. Sizes marked ≈ are estimates: the card gives \
-                         neither them nor its total capacity.",
-                    )
-                } else {
-                    gettext("The free space is read from the card, which does not give its total capacity.")
-                });
-                bar.set(segments, &headline.label());
-                bar.widget().set_visible(true);
-                legend.set_visible(true);
+                note.set_label(&gettext(
+                    "Read from the card, which does not say what each applet takes, nor its total capacity.",
+                ));
             }
             None => {
                 headline.set_label(&gettext("Free Space Not Reported"));
-                legend.set_visible(false);
-                bar.widget().set_visible(false);
                 note.set_label(&gettext("This card does not say how much memory is free, nor its total capacity."));
             }
         }
@@ -1797,13 +1802,6 @@ impl SesameWindow {
                 details.push(gettext("Unknown applet"));
             }
             row.set_subtitle(&details.join(" · "));
-            if let Some(size) = applets::applet_size(applet) {
-                let label = gtk::Label::builder()
-                    .label(format!("≈ {}", applets::kilobytes(size)))
-                    .css_classes(["dim-label", "numeric"])
-                    .build();
-                row.add_suffix(&label);
-            }
             // The whole package goes when this is its only instance, so
             // that its memory comes back.
             let package = applet.load_file.as_ref().filter(|package| {
@@ -1817,6 +1815,28 @@ impl SesameWindow {
             };
             row.add_suffix(&self.remove_button(removal, known.map(applets::RemovalKind::Applet).unwrap_or(applets::RemovalKind::Unknown)));
             self.add_admin_row(&imp.installed_group, &row);
+        }
+
+        // The applets Sésame recognizes, with where to get them.
+        for entry in catalogue::projects() {
+            let row = adw::ActionRow::builder()
+                .use_markup(false)
+                .title(entry.name)
+                .subtitle(
+                    gettext("{purpose} · version {version} · {files}")
+                        .replace("{purpose}", &entry.known.purpose())
+                        .replace("{version}", entry.version)
+                        .replace("{files}", entry.files),
+                )
+                .subtitle_lines(3)
+                .build();
+            if registry.load_files.iter().any(|file| file.aid == entry.package) {
+                let label = gtk::Label::builder().label(gettext("On This Card")).css_classes(["dim-label"]).build();
+                row.add_suffix(&label);
+            } else {
+                row.add_suffix(&self.release_button(entry));
+            }
+            self.add_admin_row(&imp.available_group, &row);
         }
 
         // Packages.

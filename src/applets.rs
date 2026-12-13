@@ -4,7 +4,7 @@
 
 use globalplatform::compat::{Finding, is_platform_package};
 use globalplatform::registry::{Application, CardLifeCycle, LoadFile, Registry};
-use globalplatform::{CapError, Error, KeyError, Protocol, install};
+use globalplatform::{CapError, CapFile, Error, KeyError, Protocol, install};
 
 use crate::{card_pins, catalogue};
 use crate::i18n::gettext;
@@ -67,11 +67,6 @@ pub fn other_packages(registry: &Registry) -> Vec<&LoadFile> {
 /// The platform's packages.
 pub fn platform_packages(registry: &Registry) -> Vec<&LoadFile> {
     registry.load_files.iter().filter(|f| is_platform_package(&f.aid)).collect()
-}
-
-/// The estimated size of an applet, from its package.
-pub fn applet_size(application: &Application) -> Option<u32> {
-    application.load_file.as_deref().and_then(catalogue::installed_size)
 }
 
 /// The Java Card version of `javacard.framework` versions that are known
@@ -158,10 +153,36 @@ pub fn finding_text(finding: &Finding) -> (String, String) {
                 .replace("{needed}", &kilobytes(*needed))
                 .replace("{free}", &kilobytes(*free)),
         ),
+        Finding::SpaceAtLeast { needed, free } => (
+            gettext("Space"),
+            gettext("At least {needed} needed, {free} free: the size once installed is not known")
+                .replace("{needed}", &kilobytes(*needed))
+                .replace("{free}", &kilobytes(*free)),
+        ),
         Finding::SpaceNotReported => (gettext("Space"), gettext("The card does not say how much is free")),
         Finding::CardState(state) => {
             (gettext("Card State"), life_cycle(*state).unwrap_or_else(|| format!("{state:?}")))
         }
+    }
+}
+
+/// How a build differs from its siblings, for instance “RSA keys up to
+/// 4096 bits, with secure messaging”.
+pub fn variant_text(variant: &catalogue::Variant) -> String {
+    if variant.secure_messaging {
+        gettext("RSA keys up to {} bits, with secure messaging")
+    } else {
+        gettext("RSA keys up to {} bits, without secure messaging")
+    }
+    .replace("{}", &variant.rsa_bits.to_string())
+}
+
+/// What a build takes once installed: the measured size, or at least its
+/// load file when it was not measured.
+pub fn installed_size_text(entry: &catalogue::Entry, cap: &CapFile) -> String {
+    match entry.installed_size {
+        Some(size) => gettext("≈ {}, measured on a JCOP 4 card").replace("{}", &kilobytes(size)),
+        None => gettext("At least {}, not measured").replace("{}", &kilobytes(cap.load_file().len() as u32)),
     }
 }
 

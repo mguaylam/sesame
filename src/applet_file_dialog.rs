@@ -51,7 +51,7 @@ impl AppletFileDialog {
                 "dialog-question-symbolic",
                 "warning",
                 gettext("Might Fit This Card"),
-                gettext("The card does not say everything this applet needs. Only loading it will tell."),
+                gettext("Not everything this applet needs could be checked. Only loading it will tell."),
             ),
             Level::Blocking => (
                 "dialog-error-symbolic",
@@ -90,6 +90,10 @@ impl AppletFileDialog {
                 .build()
         };
         about.add(&property(gettext("For"), entry.known.purpose()));
+        about.add(&property(gettext("Release"), entry.version.to_owned()));
+        if let Some(variant) = &entry.variant {
+            about.add(&property(gettext("Variant"), applets::variant_text(variant)));
+        }
         let (major, minor) = cap.package.version;
         about.add(&property(
             gettext("Package"),
@@ -97,10 +101,7 @@ impl AppletFileDialog {
                 .replace("{aid}", &applets::hex(&cap.package.aid))
                 .replace("{version}", &format!("{major}.{minor}")),
         ));
-        about.add(&property(
-            gettext("Size Once Installed"),
-            format!("≈ {}", applets::kilobytes(entry.installed_size)),
-        ));
+        about.add(&property(gettext("Size Once Installed"), applets::installed_size_text(entry, cap)));
         if let Some(java_card) = cap.imported_version(&applets::FRAMEWORK).and_then(applets::java_card_of_framework) {
             about.add(&property(gettext("Needs"), gettext("Java Card {} or later").replace("{}", java_card)));
         }

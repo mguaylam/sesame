@@ -68,6 +68,14 @@ pub enum Finding {
         /// Free persistent memory.
         free: u32,
     },
+    /// Free memory, against the size of the load file alone: what the
+    /// package takes once installed is not known, and is more.
+    SpaceAtLeast {
+        /// The size of the load file.
+        needed: u32,
+        /// Free persistent memory.
+        free: u32,
+    },
     /// The card does not say how much memory is free.
     SpaceNotReported,
     /// The card is locked or terminated: nothing can be loaded.
@@ -86,6 +94,13 @@ impl Finding {
             Self::Space { needed, free } => {
                 if free >= needed {
                     Level::Met
+                } else {
+                    Level::Blocking
+                }
+            }
+            Self::SpaceAtLeast { needed, free } => {
+                if free >= needed {
+                    Level::Unknown
                 } else {
                     Level::Blocking
                 }
@@ -135,11 +150,11 @@ pub fn check(cap: &CapFile, view: &AdminView, installed_size: Option<u32>) -> Ve
         });
     }
     let load_size = u32::try_from(cap.load_file().len()).unwrap_or(u32::MAX);
-    let needed = installed_size.unwrap_or(load_size).max(load_size);
     findings.push(match &view.resources {
-        Reported::Given(resources) => match resources.free_persistent {
-            Some(free) => Finding::Space { needed, free },
-            None => Finding::SpaceNotReported,
+        Reported::Given(resources) => match (resources.free_persistent, installed_size) {
+            (Some(free), Some(size)) => Finding::Space { needed: size.max(load_size), free },
+            (Some(free), None) => Finding::SpaceAtLeast { needed: load_size, free },
+            (None, _) => Finding::SpaceNotReported,
         },
         _ => Finding::SpaceNotReported,
     });
@@ -233,6 +248,11 @@ mod tests {
         assert_eq!(overall(&check(&cap, &tight, Some(load + 1_000))), Level::Blocking);
         // An estimate below the load file is not believed.
         assert_eq!(check(&cap, &tight, Some(10)).last(), Some(&Finding::Space { needed: load, free: load + 100 }));
+        // Without an estimate, only the load file is known to fit: whether
+        // the rest does is unknown.
+        assert_eq!(check(&cap, &tight, None).last(), Some(&Finding::SpaceAtLeast { needed: load, free: load + 100 }));
+        assert_eq!(Finding::SpaceAtLeast { needed: load, free: load + 100 }.level(), Level::Unknown);
+        assert_eq!(Finding::SpaceAtLeast { needed: load, free: load - 1 }.level(), Level::Blocking);
     }
 
     #[test]
