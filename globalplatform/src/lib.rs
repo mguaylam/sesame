@@ -16,8 +16,12 @@
 #![warn(missing_docs)]
 
 mod apdu;
+mod crypto;
 mod error;
 pub mod info;
+pub mod keys;
+pub mod registry;
+pub mod scp;
 #[cfg(any(test, feature = "demo"))]
 #[doc(hidden)]
 pub mod testing;
@@ -25,3 +29,6 @@ mod tlv;
 
 pub use error::{Error, Result};
 pub use info::{CardInfo, Reported, read_info};
+pub use keys::{KeyError, StaticKeys};
+pub use registry::{AdminView, read_admin};
+pub use scp::{Protocol, Session};

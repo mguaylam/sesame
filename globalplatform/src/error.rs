@@ -15,6 +15,36 @@ pub enum Error {
     /// A response that cannot be interpreted.
     #[error("malformed response from the card: {0}")]
     Malformed(&'static str),
+    /// The card has no key set with the version asked for.
+    #[error("the card has no key set with this version")]
+    KeyVersionNotFound,
+    /// The card's cryptogram does not match the keys: they are not this
+    /// card's. Nothing that counts as an attempt was sent.
+    #[error("the card did not prove it knows these keys")]
+    CardCryptogram,
+    /// The card refused the keys at EXTERNAL AUTHENTICATE. This counts as
+    /// a failed attempt on most cards.
+    #[error("the card refused the keys")]
+    KeysRefused,
+    /// SCP03 only: the card took the MAC key, but refused the first
+    /// encrypted command, so the encryption key (ENC) is wrong.
+    #[error("the card refused data encrypted with this encryption key")]
+    EncryptionKeyRefused,
+    /// The card refuses any further authentication.
+    #[error("the card no longer accepts authentication")]
+    AuthenticationBlocked,
+    /// The card uses a protocol or option this crate does not support.
+    #[error("the card uses {0}, which is not supported")]
+    UnsupportedProtocol(&'static str),
+    /// The keys have the wrong length for the card's protocol.
+    #[error("this card's keys are {expected} bytes long")]
+    KeyLength {
+        /// The length the protocol uses.
+        expected: usize,
+    },
+    /// No random numbers could be drawn for the host challenge.
+    #[error("no random numbers available")]
+    Random,
 }
 
 /// Shorthand for results of this crate.

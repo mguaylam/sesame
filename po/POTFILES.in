@@ -2,7 +2,9 @@ data/io.github.mguaylam.Sesame.desktop.in
 data/io.github.mguaylam.Sesame.gschema.xml
 data/io.github.mguaylam.Sesame.metainfo.xml.in
 data/ui/window.blp
+src/admin_keys_dialog.rs
 src/application.rs
+src/applets.rs
 src/card_pins.rs
 src/change_pin_dialog.rs
 src/confirm.rs

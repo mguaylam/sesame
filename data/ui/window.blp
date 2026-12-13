@@ -246,6 +246,29 @@ template $SesameWindow: Adw.ApplicationWindow {
                       }
                     }
 
+                    Adw.PreferencesGroup admin_group {
+                      title: _("Applets");
+                      description: _("What is installed on the card");
+
+                      Adw.ActionRow blank_row {
+                        use-markup: false;
+                        title: _("No Known Applet");
+                        subtitle: _("FIDO2, OpenPGP and PIV do not answer on this card");
+                      }
+
+                      Adw.ActionRow content_row {
+                        use-markup: false;
+                        title: _("Content and Free Space");
+                        activatable: true;
+
+                        [suffix]
+                        Image {
+                          icon-name: "go-next-symbolic";
+                          accessible-role: presentation;
+                        }
+                      }
+                    }
+
                     Adw.PreferencesGroup info_group {
                       title: _("Information");
 
@@ -306,6 +329,33 @@ template $SesameWindow: Adw.ApplicationWindow {
                         ]
                       }
 
+                      Adw.ActionRow chip_row {
+                        use-markup: false;
+                        title: _("Chip");
+
+                        styles [
+                          "property",
+                        ]
+                      }
+
+                      Adw.ActionRow java_card_row {
+                        use-markup: false;
+                        title: _("Java Card");
+
+                        styles [
+                          "property",
+                        ]
+                      }
+
+                      Adw.ActionRow administration_row {
+                        use-markup: false;
+                        title: _("Administration");
+
+                        styles [
+                          "property",
+                        ]
+                      }
+
                       Adw.ActionRow reader_row {
                         use-markup: false;
                         title: _("Connection");
@@ -317,6 +367,67 @@ template $SesameWindow: Adw.ApplicationWindow {
                       }
                     }
                   };
+                }
+              };
+            };
+          }
+
+          Adw.NavigationPage applets_nav_page {
+            title: _("Applets");
+            tag: "applets";
+
+            child: Adw.ToolbarView {
+              [top]
+              Adw.HeaderBar {}
+
+              [top]
+              Adw.Banner applets_banner {
+                title: _("Writing to the card. Do not remove it.");
+              }
+
+              content: Adw.PreferencesPage applets_page {
+                Adw.PreferencesGroup space_group {
+                  title: _("Space");
+
+                  Box space_box {
+                    orientation: vertical;
+                    spacing: 12;
+                  }
+                }
+
+                Adw.PreferencesGroup {
+                  Adw.ActionRow ram_row {
+                    use-markup: false;
+                    title: _("Free RAM");
+                    subtitle: _("Used while applets run, shared between them");
+
+                    [suffix]
+                    Label ram_label {
+                      styles [
+                        "dim-label",
+                        "numeric",
+                      ]
+                    }
+                  }
+                }
+
+                Adw.PreferencesGroup installed_group {
+                  title: _("Installed");
+                }
+
+                Adw.PreferencesGroup packages_group {}
+
+                Adw.PreferencesGroup keys_group {
+                  title: _("Admin Keys");
+
+                  Adw.ActionRow keyset_row {
+                    use-markup: false;
+                    title: _("Key Set");
+
+                    styles [
+                      "property",
+                    ]
+                  }
                 }
               };
             };
