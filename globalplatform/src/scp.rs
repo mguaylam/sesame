@@ -90,6 +90,8 @@ pub struct Session<'c> {
     /// Whether the card accepted encrypted data in this channel, which
     /// proves the encryption key.
     decrypted: bool,
+    /// The AID of the security domain the channel is open with.
+    isd: Vec<u8>,
 }
 
 /// Opens a secure channel with `keys` on the Issuer Security Domain.
@@ -114,7 +116,7 @@ pub(crate) fn open_with_challenge<'c>(
     scp02_i: Option<u8>,
     host_challenge: [u8; 8],
 ) -> Result<Session<'c>> {
-    select_isd(card)?;
+    let (isd, _) = select_isd(card)?;
     let command = Command::new(CLA_GP, INS_INITIALIZE_UPDATE, keys.version, 0x00, &host_challenge, true);
     let response = apdu::transmit(card, &command)?;
     match response.sw {
@@ -134,6 +136,7 @@ pub(crate) fn open_with_challenge<'c>(
         _ => return Err(Error::UnsupportedProtocol("a secure channel protocol other than SCP02 and SCP03")),
     };
     session.key_version = key_version;
+    session.isd = isd;
     Ok(session)
 }
 
@@ -177,6 +180,7 @@ fn scp02<'c>(card: &'c mut dyn Card, keys: &StaticKeys, i: u8, host_challenge: [
         protocol: Protocol::Scp02 { i },
         key_version: 0,
         decrypted: false,
+        isd: Vec::new(),
         state: State::Scp02 { enc, mac, dek, icv_encryption: i & 0x10 != 0, last_mac: c_mac },
     };
     session.external_authenticate(&[&host_cryptogram[..], &c_mac].concat())
@@ -210,6 +214,7 @@ fn scp03<'c>(card: &'c mut dyn Card, keys: &StaticKeys, host_challenge: [u8; 8],
         protocol: Protocol::Scp03 { i },
         key_version: 0,
         decrypted: false,
+        isd: Vec::new(),
         state: State::Scp03 { enc, mac, dek: Zeroizing::new(keys.dek.to_vec()), chain, counter: 0 },
     };
     session.external_authenticate(&[&host_cryptogram[..], &chain[..8]].concat())
@@ -236,6 +241,11 @@ impl<'c> Session<'c> {
     /// The version of the key set that opened it.
     pub fn key_version(&self) -> u8 {
         self.key_version
+    }
+
+    /// The AID of the security domain the channel is open with.
+    pub fn isd(&self) -> &[u8] {
+        &self.isd
     }
 
     /// Sends `command` through the channel: with a MAC, and with its data
@@ -295,7 +305,6 @@ impl<'c> Session<'c> {
     }
 
     /// The largest command data that fits in one protected APDU.
-    #[expect(dead_code, reason = "first used by the installation of applets")]
     pub(crate) fn max_data(&self) -> usize {
         match self.state {
             // Padding adds 1 to 8 bytes, then the MAC 8: 239 + 1 = 240,

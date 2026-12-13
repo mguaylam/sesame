@@ -165,8 +165,17 @@ pub struct FakeIsd {
     pub commands: Vec<Vec<u8>>,
     /// Every command received in a secure channel, unwrapped.
     pub plain_commands: Vec<Vec<u8>>,
+    /// Free persistent memory, reported inside a secure channel and
+    /// lowered by installations.
+    pub free_persistent: u32,
+    /// The status word INSTALL [for install] answers instead of 9000.
+    pub refuse_install: Option<u16>,
+    /// A LOAD block, by number, answered with this status word.
+    pub refuse_load_block: Option<(u8, u16)>,
     channel: Option<Channel>,
     status_cursor: usize,
+    /// The package being loaded and the blocks received.
+    loading: Option<(Vec<u8>, Vec<u8>)>,
 }
 
 impl FakeIsd {
@@ -195,7 +204,11 @@ impl FakeIsd {
             commands: Vec::new(),
             plain_commands: Vec::new(),
             channel: None,
+            free_persistent: 123_772,
+            refuse_install: None,
+            refuse_load_block: None,
             status_cursor: 0,
+            loading: None,
         }
     }
 
@@ -400,12 +413,131 @@ impl FakeIsd {
         match ins {
             0xca => {
                 let tag = u16::from_be_bytes([p1, p2]);
-                let (data, sw) = self.unlocked_data.get(&tag).cloned().unwrap_or((Vec::new(), 0x6a88));
+                let (mut data, sw) = self.unlocked_data.get(&tag).cloned().unwrap_or((Vec::new(), 0x6a88));
+                if tag == 0xff21 && sw == 0x9000 {
+                    data = samples::card_resources_with(self.free_persistent);
+                }
                 reply(&data, sw)
             }
             0xf2 => self.get_status(p1, p2, data),
+            0xe6 => self.install(p1, data),
+            0xe8 => self.load(p1, p2, data),
+            0xe4 => self.delete(p2, data),
             _ => reply(&[], 0x6d00),
         }
+    }
+
+    /// INSTALL [for load] and [for install and make selectable].
+    fn install(&mut self, p1: u8, data: &[u8]) -> iso7816::Result<Response> {
+        let mut fields = Vec::new();
+        let mut rest = data;
+        while let [length, tail @ ..] = rest {
+            let length = usize::from(*length);
+            if tail.len() < length {
+                return reply(&[], 0x6a80);
+            }
+            fields.push(tail[..length].to_vec());
+            rest = &tail[length..];
+        }
+        let exists = |aid: &[u8]| self.registry.iter().any(|e| e.aid == aid);
+        match p1 {
+            0x02 if fields.len() == 5 => {
+                if exists(&fields[0]) {
+                    return reply(&[], 0x6985);
+                }
+                self.loading = Some((fields[0].clone(), Vec::new()));
+                reply(&[0x00], 0x9000)
+            }
+            0x0c if fields.len() == 6 => {
+                if let Some(sw) = self.refuse_install {
+                    return reply(&[], sw);
+                }
+                let (package, applet, instance) = (&fields[0], &fields[1], &fields[2]);
+                let known = self.registry.iter().any(|e| e.scope == 0x20 && e.aid == *package && e.modules.contains(applet));
+                if !known {
+                    return reply(&[], 0x6a88);
+                }
+                if exists(instance) {
+                    return reply(&[], 0x6985);
+                }
+                self.registry.push(FakeEntry::application(instance, package, fields[3][0]));
+                self.free_persistent = self.free_persistent.saturating_sub(1_500);
+                reply(&[0x00], 0x9000)
+            }
+            _ => reply(&[], 0x6a80),
+        }
+    }
+
+    /// LOAD: collects the blocks, then makes the package of the load file.
+    fn load(&mut self, p1: u8, p2: u8, data: &[u8]) -> iso7816::Result<Response> {
+        let Some((_, received)) = self.loading.as_mut() else {
+            return reply(&[], 0x6985);
+        };
+        if let Some((block, sw)) = self.refuse_load_block
+            && block == p2
+        {
+            self.loading = None;
+            return reply(&[], sw);
+        }
+        received.extend_from_slice(data);
+        if p1 & 0x80 == 0 {
+            return reply(&[], 0x9000);
+        }
+        let (package, received) = self.loading.take().expect("checked above");
+        let Ok(Some(load_file)) = tlv::find(&received, 0xc4) else { return reply(&[], 0x6a80) };
+        let (version, modules) = Self::package_contents(load_file);
+        let size = u32::try_from(load_file.len()).unwrap_or(u32::MAX);
+        if size > self.free_persistent {
+            return reply(&[], 0x6a84);
+        }
+        self.free_persistent -= size;
+        let modules: Vec<&[u8]> = modules.iter().map(Vec::as_slice).collect();
+        self.registry.push(FakeEntry::load_file(&package, version, &modules));
+        reply(&[0x00], 0x9000)
+    }
+
+    /// The version and applet classes of a load file, from its Header
+    /// and Applet components.
+    fn package_contents(load_file: &[u8]) -> ((u8, u8), Vec<Vec<u8>>) {
+        let mut version = (0, 0);
+        let mut modules = Vec::new();
+        let mut rest = load_file;
+        while let [tag, high, low, tail @ ..] = rest {
+            let size = usize::from(u16::from_be_bytes([*high, *low])).min(tail.len());
+            let info = &tail[..size];
+            match tag {
+                1 if info.len() > 9 => version = (info[8], info[7]),
+                3 if !info.is_empty() => {
+                    let mut at = 1;
+                    for _ in 0..info[0] {
+                        let Some(&length) = info.get(at) else { break };
+                        let Some(aid) = info.get(at + 1..at + 1 + usize::from(length)) else { break };
+                        modules.push(aid.to_vec());
+                        at += 1 + usize::from(length) + 2;
+                    }
+                }
+                _ => {}
+            }
+            rest = &tail[size..];
+        }
+        (version, modules)
+    }
+
+    /// DELETE of an instance, or of a package with its instances when P2
+    /// asks for related objects.
+    fn delete(&mut self, p2: u8, data: &[u8]) -> iso7816::Result<Response> {
+        let Ok(Some(aid)) = tlv::find(data, 0x4f).map(|aid| aid.map(<[u8]>::to_vec)) else {
+            return reply(&[], 0x6a80);
+        };
+        let Some(entry) = self.registry.iter().find(|e| e.aid == aid && e.scope != 0x80) else {
+            return reply(&[], 0x6a88);
+        };
+        let instances = self.registry.iter().any(|e| e.load_file.as_deref() == Some(&aid[..]));
+        if entry.scope == 0x20 && instances && p2 & 0x80 == 0 {
+            return reply(&[], 0x6985);
+        }
+        self.registry.retain(|e| e.aid != aid && (p2 & 0x80 == 0 || e.load_file.as_deref() != Some(&aid[..])));
+        reply(&[0x00], 0x9000)
     }
 
     fn get_status(&mut self, p1: u8, p2: u8, data: &[u8]) -> iso7816::Result<Response> {

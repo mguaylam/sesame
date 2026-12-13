@@ -21,6 +21,7 @@ pub mod compat;
 mod crypto;
 mod error;
 pub mod info;
+pub mod install;
 pub mod keys;
 pub mod registry;
 pub mod scp;
