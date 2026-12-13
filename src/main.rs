@@ -16,7 +16,9 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod admin_keys_dialog;
 mod application;
+mod applets;
 mod card_pins;
 mod change_pin_dialog;
 mod config;
@@ -27,6 +29,7 @@ mod format;
 mod i18n;
 mod pin_dialog;
 mod service;
+mod space_bar;
 mod window;
 
 use gtk::prelude::*;

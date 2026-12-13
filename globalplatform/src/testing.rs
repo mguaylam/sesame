@@ -57,7 +57,13 @@ pub mod samples {
     /// Two applications, 123 772 bytes of persistent memory and 1 321
     /// bytes of RAM free.
     pub fn card_resources() -> Vec<u8> {
-        let fields = [encode(0x81, &[0x02]), encode(0x82, &[0x01, 0xe3, 0x7c]), encode(0x83, &[0x05, 0x29])].concat();
+        card_resources_with(123_772)
+    }
+
+    /// Card resources with this much free persistent memory.
+    pub fn card_resources_with(free_persistent: u32) -> Vec<u8> {
+        let free = &free_persistent.to_be_bytes()[1..];
+        let fields = [encode(0x81, &[0x02]), encode(0x82, free), encode(0x83, &[0x05, 0x29])].concat();
         encode(0xff21, &fields)
     }
 }
@@ -139,6 +145,8 @@ pub struct FakeIsd {
     /// The answer to GET DATA outside a secure channel for each tag: data
     /// and status word. Tags not listed answer 6A88.
     pub data: HashMap<u16, (Vec<u8>, u16)>,
+    /// What GET DATA answers inside a secure channel.
+    pub unlocked_data: HashMap<u16, (Vec<u8>, u16)>,
     /// The secure channel keys, if the card can open one.
     pub scp: Option<FakeScp>,
     /// The registry, ISD first.
@@ -175,6 +183,7 @@ impl FakeIsd {
             isd_aid: ISD_AID.to_vec(),
             default_selected: true,
             locked: false,
+            unlocked_data: data.clone(),
             data,
             scp: None,
             registry: Vec::new(),
@@ -391,8 +400,7 @@ impl FakeIsd {
         match ins {
             0xca => {
                 let tag = u16::from_be_bytes([p1, p2]);
-                let generous = Self::generous();
-                let (data, sw) = generous.data.get(&tag).cloned().unwrap_or((Vec::new(), 0x6a88));
+                let (data, sw) = self.unlocked_data.get(&tag).cloned().unwrap_or((Vec::new(), 0x6a88));
                 reply(&data, sw)
             }
             0xf2 => self.get_status(p1, p2, data),

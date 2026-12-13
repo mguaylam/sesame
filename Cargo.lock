@@ -1107,6 +1107,7 @@ dependencies = [
  "libadwaita",
  "log",
  "sesame-ctap2",
+ "sesame-globalplatform",
  "sesame-iso7816",
  "zeroize",
 ]

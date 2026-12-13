@@ -8,7 +8,9 @@
 //! with [`Event`]s, received on the GLib main loop.
 //!
 //! PIN tokens never leave the worker thread: the interface can ask for a
-//! token to be obtained or dropped, but never sees one.
+//! token to be obtained or dropped, but never sees one. The same goes for
+//! the admin keys of a card's security domain once they are given: the
+//! worker keeps them until the interface asks it to forget them.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,14 +25,15 @@ use ctap2::{
     PinRetries, PinToken, RelyingParty, Status, Transport, TransportError,
 };
 
-use iso7816::testing::FakeCard;
+use globalplatform::keys::TEST_KEY;
+use globalplatform::{AdminView, CardInfo, StaticKeys};
 use iso7816::{Card, PcscCard, openpgp, piv};
 
 use crate::card_pins::{CardApps, CardPinKind};
 use iso7816::Secret;
 
-use crate::confirm::{AlwaysUvChange, CardPinWrite, Confirmed, Deletion, PinChange, SignaturePinChange};
-use crate::demo;
+use crate::confirm::{AlwaysUvChange, CardPinWrite, Confirmed, Deletion, PinChange, SignaturePinChange, TestKeyTrial};
+use crate::demo::{self, DemoCard};
 use crate::device::DeviceId;
 
 /// What the interface asks of the worker.
@@ -55,6 +58,14 @@ pub enum Request {
     SetAlwaysUv { change: Confirmed<AlwaysUvChange>, pin: Pin },
     /// Switch the OpenPGP signature PIN policy with the admin PIN.
     SetSignaturePin { change: Confirmed<SignaturePinChange>, admin: Secret },
+    /// Open a secure channel with these admin keys, once, and read what
+    /// the card holds. The worker keeps the keys if the card takes them.
+    AdminUnlock { device_id: DeviceId, keys: StaticKeys },
+    /// The same with the public factory keys, which the user approved
+    /// trying.
+    AdminUnlockTestKeys(Confirmed<TestKeyTrial>),
+    /// Forget the admin keys of a card.
+    AdminForget(DeviceId),
     /// Disconnect, dropping the PIN token.
     Close(DeviceId),
 }
@@ -68,8 +79,20 @@ pub enum Event {
     /// The smart card service cannot be reached; the monitor keeps trying.
     ServiceUnavailable,
     /// A security key was opened. `info` is `None` for a card without a
-    /// FIDO applet but with OpenPGP or PIV.
-    Opened { device_id: DeviceId, info: Option<Box<AuthenticatorInfo>>, retries: Option<PinRetries>, apps: CardApps },
+    /// FIDO applet. `admin` is what the card's security domain lets anyone
+    /// read, if it has one.
+    Opened {
+        device_id: DeviceId,
+        info: Option<Box<AuthenticatorInfo>>,
+        retries: Option<PinRetries>,
+        apps: CardApps,
+        admin: Option<Box<CardInfo>>,
+    },
+    /// The card took the admin keys; this is what it holds.
+    AdminUnlocked { device_id: DeviceId, view: Box<AdminView> },
+    /// The admin keys were not taken, or reading failed. The worker no
+    /// longer holds any key for this card.
+    AdminFailed { device_id: DeviceId, error: globalplatform::Error },
     /// The OpenPGP and PIV counters were read.
     CardStatus { device_id: DeviceId, apps: CardApps },
     /// An OpenPGP or PIV PIN was changed or unblocked.
@@ -271,17 +294,18 @@ struct Session {
     token: Option<PinToken>,
 }
 
-/// A link to a card's OpenPGP and PIV applications.
+/// A link to a card's OpenPGP and PIV applications and its security
+/// domain.
 enum CardLink {
     Pcsc(PcscCard),
-    Demo(FakeCard),
+    Demo(Box<DemoCard>),
 }
 
 impl CardLink {
-    fn transaction<R>(&mut self, work: impl FnOnce(&mut dyn Card) -> iso7816::Result<R>) -> iso7816::Result<R> {
+    fn transaction<R, E: From<iso7816::Error>>(&mut self, work: impl FnOnce(&mut dyn Card) -> Result<R, E>) -> Result<R, E> {
         match self {
             Self::Pcsc(card) => card.transaction(work),
-            Self::Demo(card) => work(card),
+            Self::Demo(card) => work(card.as_mut()),
         }
     }
 }
@@ -291,8 +315,13 @@ struct Worker {
     /// Whether to open the demo keys rather than real ones.
     demo: bool,
     sessions: HashMap<DeviceId, Session>,
-    /// Cards with an OpenPGP or PIV application.
+    /// Cards with an OpenPGP or PIV application or a security domain.
     cards: HashMap<DeviceId, CardLink>,
+    /// What each card's security domain lets anyone read.
+    admin_info: HashMap<DeviceId, CardInfo>,
+    /// The admin keys each card took, until the interface asks to forget
+    /// them.
+    admin_keys: HashMap<DeviceId, StaticKeys>,
 }
 
 impl Worker {
@@ -309,7 +338,10 @@ impl Worker {
     fn handle(&mut self, request: Request) -> Option<Event> {
         match request {
             Request::Open(device_id) => Some(match self.open(&device_id) {
-                Ok((info, retries, apps)) => Event::Opened { device_id, info: info.map(Box::new), retries, apps },
+                Ok((info, retries, apps)) => {
+                    let admin = self.admin_info.get(&device_id).cloned().map(Box::new);
+                    Event::Opened { device_id, info: info.map(Box::new), retries, apps, admin }
+                }
                 Err(error) => self.failed(device_id, Operation::Open, error),
             }),
             Request::Retries(device_id) => Some(match self.session(&device_id).and_then(|s| s.authenticator.pin_retries()) {
@@ -332,6 +364,18 @@ impl Worker {
             Request::Close(device_id) => {
                 self.sessions.remove(&device_id);
                 self.cards.remove(&device_id);
+                self.admin_info.remove(&device_id);
+                self.admin_keys.remove(&device_id);
+                None
+            }
+            Request::AdminUnlock { device_id, keys } => Some(self.admin_unlock(device_id, keys)),
+            Request::AdminUnlockTestKeys(trial) => {
+                let TestKeyTrial { device_id } = trial.into_inner();
+                let keys = StaticKeys::new(&TEST_KEY, &TEST_KEY, &TEST_KEY).expect("the test keys are valid");
+                Some(self.admin_unlock(device_id, keys))
+            }
+            Request::AdminForget(device_id) => {
+                self.admin_keys.remove(&device_id);
                 None
             }
             Request::CardStatus(device_id) => {
@@ -384,6 +428,33 @@ impl Worker {
         }
     }
 
+    /// Opens one secure channel with `keys` and reads what the card holds.
+    /// Never retried: a failure drops the keys.
+    fn admin_unlock(&mut self, device_id: DeviceId, keys: StaticKeys) -> Event {
+        self.admin_keys.remove(&device_id);
+        let scp02_i = self
+            .admin_info
+            .get(&device_id)
+            .and_then(|info| info.recognition.given())
+            .and_then(|recognition| recognition.protocols.iter().find(|p| p.scp == 2))
+            .map(|p| p.i);
+        let result = match self.cards.get_mut(&device_id) {
+            Some(card) => card.transaction(|card| globalplatform::read_admin(card, &keys, scp02_i)),
+            None => Err(globalplatform::Error::Card(iso7816::Error::Removed)),
+        };
+        match result {
+            Ok(view) => {
+                self.admin_keys.insert(device_id.clone(), keys);
+                Event::AdminUnlocked { device_id, view: Box::new(view) }
+            }
+            Err(error) => {
+                drop(keys);
+                log::debug!("opening a secure channel failed: {error}");
+                Event::AdminFailed { device_id, error }
+            }
+        }
+    }
+
     fn set_always_uv(&mut self, change: Confirmed<AlwaysUvChange>, pin: Pin) -> Event {
         let AlwaysUvChange { device_id, on } = change.get();
         let (device_id, on) = (device_id.clone(), *on);
@@ -412,12 +483,15 @@ impl Worker {
     fn open(&mut self, device_id: &DeviceId) -> Result<(Option<AuthenticatorInfo>, Option<PinRetries>, CardApps), Error> {
         self.sessions.remove(device_id);
         self.cards.remove(device_id);
+        self.admin_info.remove(device_id);
+        self.admin_keys.remove(device_id);
 
-        // Read OpenPGP and PIV first: selecting them deselects the FIDO
-        // applet, which the FIDO transport then selects again.
+        // Read OpenPGP, PIV and the security domain first: selecting them
+        // deselects the FIDO applet, which the FIDO transport then selects
+        // again.
         if self.demo {
             if let Some(card) = demo::card(device_id) {
-                self.cards.insert(device_id.clone(), CardLink::Demo(card));
+                self.cards.insert(device_id.clone(), CardLink::Demo(Box::new(card)));
             }
         } else if let DeviceId::Pcsc(reader) = device_id
             && let Ok(card) = PcscCard::connect(reader)
@@ -425,20 +499,29 @@ impl Worker {
             self.cards.insert(device_id.clone(), CardLink::Pcsc(card));
         }
         let apps = self.card_apps(device_id);
-        if apps.is_empty() {
+        // What the security domain shows without keys: SELECT and GET
+        // DATA only.
+        if let Some(info) = self.cards.get_mut(device_id).and_then(|card| card.transaction(globalplatform::read_info).ok()) {
+            self.admin_info.insert(device_id.clone(), info);
+        }
+        let admin = self.admin_info.contains_key(device_id);
+        if apps.is_empty() && !admin {
             self.cards.remove(device_id);
         }
 
         let transport: Result<Box<dyn Transport + Send>, TransportError> = match device_id {
-            _ if self.demo => Ok(demo::authenticator(device_id)),
+            _ if self.demo => demo::authenticator(device_id),
             DeviceId::Pcsc(reader) => PcscTransport::connect(reader).map(|t| Box::new(t) as _),
             DeviceId::Hid(path) => HidTransport::open(path).map(|t| Box::new(t) as _),
         };
         let authenticator = transport.map_err(Error::from).and_then(Authenticator::new);
         let mut authenticator = match authenticator {
             Ok(authenticator) => authenticator,
-            // A card with OpenPGP or PIV but no FIDO applet is still useful.
-            Err(Error::Transport(TransportError::NotFido)) if !apps.is_empty() => return Ok((None, None, apps)),
+            // A card without a FIDO applet is still useful if it has OpenPGP,
+            // PIV or a security domain, even if nothing is installed yet.
+            Err(Error::Transport(TransportError::NotFido)) if !apps.is_empty() || admin => {
+                return Ok((None, None, apps));
+            }
             Err(error) => return Err(error),
         };
         let info = authenticator.info().clone();
