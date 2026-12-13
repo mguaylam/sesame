@@ -24,8 +24,10 @@ impl PcscCard {
     }
 
     /// Runs `work` in one transaction, so that no other application talks
-    /// to the card in between.
-    pub fn transaction<R>(&mut self, work: impl FnOnce(&mut dyn Card) -> Result<R>) -> Result<R> {
+    /// to the card in between. `work` may return the errors of another
+    /// layer, such as GlobalPlatform's, as long as they can hold this
+    /// crate's.
+    pub fn transaction<R, E: From<Error>>(&mut self, work: impl FnOnce(&mut dyn Card) -> Result<R, E>) -> Result<R, E> {
         let transaction = match self.card.transaction2() {
             Ok(transaction) => transaction,
             Err((card, pcsc::Error::ResetCard)) => {
@@ -33,7 +35,7 @@ impl PcscCard {
                     .map_err(map_error)?;
                 card.transaction().map_err(map_error)?
             }
-            Err((_, error)) => return Err(map_error(error)),
+            Err((_, error)) => return Err(map_error(error).into()),
         };
         let mut channel = Channel(&transaction);
         let result = work(&mut channel);
@@ -56,8 +58,13 @@ impl Channel<'_> {
 impl Card for Channel<'_> {
     fn transmit(&mut self, apdu: &[u8]) -> Result<Response> {
         let mut response = self.transmit_once(apdu)?;
-        // 6Cxx: wrong Le; send the same command again with the right one.
-        if response.sw & 0xff00 == 0x6c00 && apdu.len() >= 5 {
+        // 6Cxx: wrong Le; send the same command again with the right one,
+        // but only an interindustry command without secure messaging. A
+        // proprietary or protected command (GlobalPlatform's INITIALIZE
+        // UPDATE, EXTERNAL AUTHENTICATE, anything in a secure channel)
+        // must never go twice: it could count as a second authentication
+        // attempt, or break the MAC chain.
+        if response.sw & 0xff00 == 0x6c00 && apdu.len() >= 5 && resendable(apdu[0]) {
             let mut again = Zeroizing::new(apdu.to_vec());
             *again.last_mut().expect("not empty") = response.sw as u8;
             response = self.transmit_once(&again)?;
@@ -72,6 +79,12 @@ impl Card for Channel<'_> {
     }
 }
 
+/// Whether a command with class byte `cla` may be sent again after `6Cxx`:
+/// an interindustry class (b8 = 0) without secure messaging (b4 b3 = 0).
+fn resendable(cla: u8) -> bool {
+    cla & 0x8c == 0
+}
+
 fn map_error(error: pcsc::Error) -> Error {
     match error {
         pcsc::Error::NoSmartcard
@@ -83,5 +96,23 @@ fn map_error(error: pcsc::Error) -> Error {
         pcsc::Error::SharingViolation => Error::Busy,
         pcsc::Error::NoService | pcsc::Error::ServiceStopped => Error::ServiceUnavailable,
         other => Error::Other(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resendable;
+
+    #[test]
+    fn only_plain_interindustry_commands_go_twice() {
+        // OpenPGP and PIV, with and without command chaining.
+        assert!(resendable(0x00));
+        assert!(resendable(0x10));
+        // GlobalPlatform, in the clear and in a secure channel.
+        assert!(!resendable(0x80));
+        assert!(!resendable(0x84));
+        // Interindustry secure messaging.
+        assert!(!resendable(0x04));
+        assert!(!resendable(0x0c));
     }
 }

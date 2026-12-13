@@ -1103,6 +1103,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sesame-globalplatform"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "pcsc",
+ "sesame-iso7816",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "sesame-iso7816"
 version = "0.1.0"
 dependencies = [
