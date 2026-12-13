@@ -4,7 +4,7 @@
 
 use globalplatform::compat::{Finding, is_platform_package};
 use globalplatform::registry::{Application, CardLifeCycle, LoadFile, Registry};
-use globalplatform::{CapError, Error, KeyError, Protocol};
+use globalplatform::{CapError, Error, KeyError, Protocol, install};
 
 use crate::{card_pins, catalogue};
 use crate::i18n::gettext;
@@ -163,6 +163,24 @@ pub fn finding_text(finding: &Finding) -> (String, String) {
             (gettext("Card State"), life_cycle(*state).unwrap_or_else(|| format!("{state:?}")))
         }
     }
+}
+
+/// Why an installation failed, and what was left on the card.
+pub fn install_failure_message(failure: &install::Failure) -> String {
+    let reason = match &failure.error {
+        Error::StatusWord(0x6a84) => gettext("The card does not have enough memory."),
+        Error::StatusWord(0x6985) => gettext("The card refused: this package or applet may already be on it."),
+        Error::StatusWord(0x6a80) => gettext("The card refused the applet's data."),
+        other => error_message(other),
+    };
+    let left = match &failure.cleanup {
+        install::Cleanup::NotNeeded => gettext("Nothing was left on the card."),
+        install::Cleanup::Done => gettext("Sésame removed what it had loaded."),
+        install::Cleanup::Failed(_) => {
+            gettext("Sésame could not remove what it had loaded: the package may still be on the card.")
+        }
+    };
+    format!("{reason} {left}")
 }
 
 /// Why a file could not be read as an applet.

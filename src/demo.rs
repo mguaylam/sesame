@@ -116,7 +116,7 @@ impl DemoCard {
             e.scope != 0x20 || e.aid.starts_with(&[0xa0, 0x00, 0x00, 0x00, 0x62])
         });
         let mut isd = FakeIsd::guarded().with_scp03(registry.collect());
-        isd.unlocked_data.insert(0xff21, (globalplatform::testing::samples::card_resources_with(197_872), 0x9000));
+        isd.free_persistent = 197_872;
         Self { apps: None, isd, isd_selected: false }
     }
 }

@@ -26,13 +26,16 @@ use ctap2::{
 };
 
 use globalplatform::keys::TEST_KEY;
-use globalplatform::{AdminView, CardInfo, StaticKeys};
+use globalplatform::{AdminView, CardInfo, StaticKeys, install};
 use iso7816::{Card, PcscCard, openpgp, piv};
 
 use crate::card_pins::{CardApps, CardPinKind};
 use iso7816::Secret;
 
-use crate::confirm::{AlwaysUvChange, CardPinWrite, Confirmed, Deletion, PinChange, SignaturePinChange, TestKeyTrial};
+use crate::catalogue::Entry;
+use crate::confirm::{
+    AlwaysUvChange, AppletInstall, CardPinWrite, Confirmed, Deletion, PinChange, SignaturePinChange, TestKeyTrial,
+};
 use crate::demo::{self, DemoCard};
 use crate::device::DeviceId;
 
@@ -66,6 +69,9 @@ pub enum Request {
     AdminUnlockTestKeys(Confirmed<TestKeyTrial>),
     /// Forget the admin keys of a card.
     AdminForget(DeviceId),
+    /// Install an applet with the admin keys given last, in one secure
+    /// channel.
+    InstallApplet(Confirmed<AppletInstall>),
     /// Disconnect, dropping the PIN token.
     Close(DeviceId),
 }
@@ -93,6 +99,10 @@ pub enum Event {
     /// The admin keys were not taken, or reading failed. The worker no
     /// longer holds any key for this card.
     AdminFailed { device_id: DeviceId, error: globalplatform::Error },
+    /// An applet was installed; `view` is the card read again.
+    AppletInstalled { device_id: DeviceId, entry: &'static Entry, view: Box<AdminView> },
+    /// Installing an applet failed.
+    AppletInstallFailed { device_id: DeviceId, entry: &'static Entry, failure: install::Failure },
     /// The OpenPGP and PIV counters were read.
     CardStatus { device_id: DeviceId, apps: CardApps },
     /// An OpenPGP or PIV PIN was changed or unblocked.
@@ -378,6 +388,7 @@ impl Worker {
                 self.admin_keys.remove(&device_id);
                 None
             }
+            Request::InstallApplet(install) => Some(self.install_applet(install)),
             Request::CardStatus(device_id) => {
                 let apps = self.card_apps(&device_id);
                 Some(Event::CardStatus { device_id, apps })
@@ -432,12 +443,7 @@ impl Worker {
     /// Never retried: a failure drops the keys.
     fn admin_unlock(&mut self, device_id: DeviceId, keys: StaticKeys) -> Event {
         self.admin_keys.remove(&device_id);
-        let scp02_i = self
-            .admin_info
-            .get(&device_id)
-            .and_then(|info| info.recognition.given())
-            .and_then(|recognition| recognition.protocols.iter().find(|p| p.scp == 2))
-            .map(|p| p.i);
+        let scp02_i = self.scp02_i(&device_id);
         let result = match self.cards.get_mut(&device_id) {
             Some(card) => card.transaction(|card| globalplatform::read_admin(card, &keys, scp02_i)),
             None => Err(globalplatform::Error::Card(iso7816::Error::Removed)),
@@ -453,6 +459,54 @@ impl Worker {
                 Event::AdminFailed { device_id, error }
             }
         }
+    }
+
+    /// Installs an applet through one secure channel opened with the keys
+    /// that unlocked the card.
+    fn install_applet(&mut self, install: Confirmed<AppletInstall>) -> Event {
+        let AppletInstall { device_id, entry, cap, instance } = install.get();
+        let (device_id, entry) = (device_id.clone(), *entry);
+        let scp02_i = self.scp02_i(&device_id);
+        let not_unlocked = || install::Failure {
+            step: install::Step::Announce,
+            error: globalplatform::Error::Malformed("the admin keys were forgotten"),
+            cleanup: install::Cleanup::NotNeeded,
+        };
+        let result = match (self.cards.get_mut(&device_id), self.admin_keys.get(&device_id)) {
+            (Some(card), Some(keys)) => {
+                let plan = install::Plan {
+                    cap,
+                    applet: cap.applets.first().map(Vec::as_slice).unwrap_or_default(),
+                    instance,
+                    privileges: 0x00,
+                    parameters: &[],
+                };
+                card.transaction(|card| -> Result<_, globalplatform::Error> {
+                    let mut session = globalplatform::scp::open(card, keys, scp02_i)?;
+                    Ok(install::install(&mut session, &plan))
+                })
+                .unwrap_or_else(|error| {
+                    Err(install::Failure { step: install::Step::Announce, error, cleanup: install::Cleanup::NotNeeded })
+                })
+            }
+            _ => Err(not_unlocked()),
+        };
+        match result {
+            Ok(view) => Event::AppletInstalled { device_id, entry, view: Box::new(view) },
+            Err(failure) => {
+                log::debug!("installing an applet failed: {failure}");
+                Event::AppletInstallFailed { device_id, entry, failure }
+            }
+        }
+    }
+
+    /// The `i` parameter of SCP02 the card announced, if it did.
+    fn scp02_i(&self, device_id: &DeviceId) -> Option<u8> {
+        self.admin_info
+            .get(device_id)
+            .and_then(|info| info.recognition.given())
+            .and_then(|recognition| recognition.protocols.iter().find(|p| p.scp == 2))
+            .map(|p| p.i)
     }
 
     fn set_always_uv(&mut self, change: Confirmed<AlwaysUvChange>, pin: Pin) -> Event {

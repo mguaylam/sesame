@@ -5,9 +5,28 @@
 //! listed here is refused, so that Sésame can always say what an applet
 //! does and what removing it erases.
 
-use globalplatform::CapFile;
+use globalplatform::{CapFile, install};
 
 use crate::applets::Known;
+
+/// How the AID of a new instance is made from the applet class AID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Instance {
+    /// The same AID.
+    SameAsApplet,
+    /// The same AID with random bytes `from..to`: the serial number of an
+    /// OpenPGP card, which must differ from card to card.
+    RandomSerial { from: usize, to: usize },
+}
+
+/// The state an applet starts in, which the user should change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Factory {
+    /// No PIN: anyone holding the card can use it until one is set.
+    NoPin,
+    /// Public factory PINs.
+    Pins { user: &'static str, admin: &'static str },
+}
 
 /// A build of an applet that Sésame knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +42,10 @@ pub struct Entry {
     /// What the package takes once installed with its applet, measured on
     /// a JCOP 4 card as the drop in free memory.
     pub installed_size: u32,
+    /// How its instance AID is made.
+    pub instance: Instance,
+    /// What to change right after installing it.
+    pub factory: Factory,
 }
 
 /// The known builds.
@@ -33,6 +56,8 @@ pub const ENTRIES: [Entry; 2] = [
         load_hash: "c9444eababd4533a80929d924d4ff7777fd6d0b8ec287026e6ee1569893f53c5",
         package: &[0xa0, 0x00, 0x00, 0x06, 0x47],
         installed_size: 39_200,
+        instance: Instance::SameAsApplet,
+        factory: Factory::NoPin,
     },
     Entry {
         name: "SmartPGP",
@@ -40,6 +65,10 @@ pub const ENTRIES: [Entry; 2] = [
         load_hash: "7e42dbbd690d36026b76af871db8010f061d35c78dd79c2794aabf6e97027fdd",
         package: &[0xd2, 0x76, 0x00, 0x01, 0x24, 0x01],
         installed_size: 24_900,
+        // D2 76 00 01 24 01, version 03 04, manufacturer, serial, 00 00
+        // (OpenPGP card specification 3.4, 4.2.1).
+        instance: Instance::RandomSerial { from: 10, to: 14 },
+        factory: Factory::Pins { user: "123456", admin: "12345678" },
     },
 ];
 
@@ -47,6 +76,15 @@ pub const ENTRIES: [Entry; 2] = [
 pub fn find(cap: &CapFile) -> Option<&'static Entry> {
     let hash: String = cap.load_hash().iter().map(|b| format!("{b:02x}")).collect();
     ENTRIES.iter().find(|entry| entry.load_hash == hash && entry.package == cap.package.aid)
+}
+
+/// The AID for a new instance of the first applet of `cap`.
+pub fn instance_aid(entry: &Entry, cap: &CapFile) -> Result<Vec<u8>, globalplatform::Error> {
+    let applet = cap.applets.first().ok_or(globalplatform::Error::Malformed("no applet in the package"))?;
+    match entry.instance {
+        Instance::SameAsApplet => Ok(applet.clone()),
+        Instance::RandomSerial { from, to } => install::with_random_bytes(applet, from..to),
+    }
 }
 
 /// The size a package takes once installed, if Sésame knows it.
