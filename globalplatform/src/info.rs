@@ -23,8 +23,8 @@ pub const OPEN_PLATFORM_AID: [u8; 8] = [0xa0, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00
 
 const TAG_CPLC: u16 = 0x9f7f;
 const TAG_CARD_DATA: u16 = 0x0066;
-const TAG_KEY_INFORMATION: u16 = 0x00e0;
-const TAG_CARD_RESOURCES: u16 = 0xff21;
+pub(crate) const TAG_KEY_INFORMATION: u16 = 0x00e0;
+pub(crate) const TAG_CARD_RESOURCES: u16 = 0xff21;
 
 /// What a card said about one piece of information.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -251,7 +251,7 @@ impl KeyKind {
 }
 
 impl KeyInfo {
-    fn parse_template(data: &[u8]) -> Option<Vec<Self>> {
+    pub(crate) fn parse_template(data: &[u8]) -> Option<Vec<Self>> {
         let data = tlv::unwrap(data, u32::from(TAG_KEY_INFORMATION));
         let entries = tlv::find_all(data, 0xc0).ok()?;
         entries.into_iter().map(Self::parse).collect()
@@ -364,7 +364,7 @@ pub(crate) enum Answer {
 }
 
 impl Answer {
-    fn parse<T>(self, parse: impl FnOnce(&[u8]) -> Option<T>) -> Reported<T> {
+    pub(crate) fn parse<T>(self, parse: impl FnOnce(&[u8]) -> Option<T>) -> Reported<T> {
         match self {
             Self::Data(data) => match parse(&data) {
                 Some(value) => Reported::Given(value),
@@ -381,8 +381,17 @@ impl Answer {
 
 /// GET DATA for `tag`, in the clear.
 pub(crate) fn get_data(card: &mut dyn Card, cla: u8, tag: u16) -> Result<Answer> {
+    answer(apdu::transmit(card, &get_data_command(cla, tag))?)
+}
+
+/// The GET DATA command for `tag`.
+pub(crate) fn get_data_command(cla: u8, tag: u16) -> Command {
     let [p1, p2] = tag.to_be_bytes();
-    let response = apdu::transmit(card, &Command::new(cla, INS_GET_DATA, p1, p2, &[], true))?;
+    Command::new(cla, INS_GET_DATA, p1, p2, &[], true)
+}
+
+/// Sorts the answer to GET DATA.
+pub(crate) fn answer(response: iso7816::Response) -> Result<Answer> {
     Ok(match response.sw {
         SW_OK if !response.data.is_empty() => Answer::Data(response.data),
         SW_OK => Answer::Absent,
