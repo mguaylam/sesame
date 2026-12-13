@@ -42,6 +42,10 @@ pub enum Error {
         /// The length the protocol uses.
         expected: usize,
     },
+    /// After PUT KEY, the card answered with other key check values than
+    /// those of the keys sent: it may hold other keys.
+    #[error("the card answered with other key check values")]
+    KeyCheck,
     /// No random numbers could be drawn for the host challenge.
     #[error("no random numbers available")]
     Random,

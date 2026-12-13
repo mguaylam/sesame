@@ -76,6 +76,36 @@ impl StaticKeys {
         self.enc.is_empty()
     }
 
+    /// Three new random keys of `length` bytes. For triple DES keys
+    /// (`des`), each byte gets odd parity, as DES keys are meant to.
+    pub fn random(length: usize, des: bool) -> Result<Self, crate::Error> {
+        let key = || -> Result<Zeroizing<Vec<u8>>, crate::Error> {
+            let mut key = Zeroizing::new(vec![0u8; length]);
+            getrandom::fill(&mut key).map_err(|_| crate::Error::Random)?;
+            if des {
+                for byte in key.iter_mut() {
+                    let high = *byte & 0xfe;
+                    *byte = high | u8::from(high.count_ones() % 2 == 0);
+                }
+            }
+            Ok(key)
+        };
+        Ok(Self { enc: key()?, mac: key()?, dek: key()?, version: 0 })
+    }
+
+    /// The three keys in hexadecimal, ENC, MAC then DEK, to show the user
+    /// once.
+    pub fn to_hex(&self) -> [Zeroizing<String>; 3] {
+        let hex = |key: &[u8]| Zeroizing::new(key.iter().map(|b| format!("{b:02X}")).collect::<String>());
+        [hex(&self.enc), hex(&self.mac), hex(&self.dek)]
+    }
+
+    /// Whether `text` is this set's DEK, written as [`StaticKeys::from_hex`]
+    /// reads it.
+    pub fn dek_matches(&self, text: &str) -> bool {
+        decode_hex(text).is_ok_and(|dek| crate::crypto::same(&dek, &self.dek))
+    }
+
     /// Whether this is the publicly known test key set.
     pub fn is_test_key(&self) -> bool {
         [&self.enc, &self.mac, &self.dek].iter().all(|key| key.as_slice() == TEST_KEY)
@@ -126,6 +156,20 @@ fn decode_hex(text: &str) -> Result<Zeroizing<Vec<u8>>, KeyError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn makes_random_keys() {
+        let a = StaticKeys::random(16, false).unwrap();
+        let b = StaticKeys::random(16, false).unwrap();
+        assert_ne!(a.to_hex()[0], b.to_hex()[0]);
+        assert_ne!(a.to_hex()[0], a.to_hex()[1]);
+        let des = StaticKeys::random(16, true).unwrap();
+        assert!(des.enc.iter().chain(des.mac.iter()).chain(des.dek.iter()).all(|b| b.count_ones() % 2 == 1));
+        let dek = des.to_hex()[2].clone();
+        assert!(des.dek_matches(&dek.to_lowercase()));
+        assert!(!des.dek_matches(&des.to_hex()[0]));
+        assert!(!des.dek_matches("not hex"));
+    }
 
     #[test]
     fn reads_keys_as_sellers_write_them() {

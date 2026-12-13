@@ -22,6 +22,7 @@ mod crypto;
 mod error;
 pub mod info;
 pub mod install;
+pub mod key_change;
 pub mod keys;
 pub mod registry;
 pub mod scp;
