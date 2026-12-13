@@ -31,7 +31,6 @@ use crate::format;
 use crate::i18n::gettext;
 use crate::pin_dialog::{self, PinDialog, Purpose};
 use crate::service::{Event, Operation, Passkeys, Request, Service};
-use crate::space_bar::{Segment, SpaceBar};
 
 /// A security key, as the window knows it.
 struct Device {
@@ -258,8 +257,7 @@ mod imp {
         /// The rows filled in from the registry, to remove on the next
         /// read.
         pub admin_rows: RefCell<Vec<(adw::PreferencesGroup, gtk::Widget)>>,
-        pub space_bar: OnceCell<SpaceBar>,
-        pub space_text: OnceCell<(gtk::Label, gtk::Label, gtk::Label)>,
+        pub space_text: OnceCell<(gtk::Label, gtk::Label)>,
     }
 
     #[glib::object_subclass]
@@ -1653,7 +1651,7 @@ impl SesameWindow {
     }
 
     /// The bar and its labels, made once.
-    fn space_widgets(&self) -> (&SpaceBar, &(gtk::Label, gtk::Label, gtk::Label)) {
+    fn space_widgets(&self) -> &(gtk::Label, gtk::Label) {
         let imp = self.imp();
         let label = |classes: &[&str]| {
             gtk::Label::builder()
@@ -1662,22 +1660,13 @@ impl SesameWindow {
                 .css_classes(classes.to_vec())
                 .build()
         };
-        let labels = imp.space_text.get_or_init(|| {
+        imp.space_text.get_or_init(|| {
             let headline = label(&["title-2", "numeric"]);
-            let legend = label(&["numeric"]);
-            legend.set_use_markup(true);
             let note = label(&["dim-label", "caption"]);
-            (headline, legend, note)
-        });
-        let bar = imp.space_bar.get_or_init(|| {
-            let bar = SpaceBar::new();
-            imp.space_box.append(&labels.0);
-            imp.space_box.append(bar.widget());
-            imp.space_box.append(&labels.1);
-            imp.space_box.append(&labels.2);
-            bar
-        });
-        (bar, labels)
+            imp.space_box.append(&headline);
+            imp.space_box.append(&note);
+            (headline, note)
+        })
     }
 
     /// Asks for an applet file through the file chooser portal, then shows
@@ -1768,46 +1757,18 @@ impl SesameWindow {
         let registry = &view.registry;
         let applets = applets::applets(registry);
 
-        // Space.
-        let (bar, (headline, legend, note)) = self.space_widgets();
-        let free = view.resources.given().and_then(|r| r.free_persistent);
-        match free {
+        // Space: only what the card says. It does not say what each
+        // applet takes, nor its total capacity.
+        let (headline, note) = self.space_widgets();
+        match view.resources.given().and_then(|r| r.free_persistent) {
             Some(free) => {
-                let mut segments = Vec::new();
-                let mut parts = Vec::new();
-                for applet in &applets {
-                    if let Some(size) = applets::applet_size(applet) {
-                        let name = applets::Known::from_instance(&applet.aid)
-                            .map_or_else(|| applets::hex(&applet.aid), |k| k.name().to_owned());
-                        let colour = SpaceBar::colour(segments.len());
-                        parts.push(format!(
-                            "<span foreground=\"{colour}\">●</span> {} ≈ {}",
-                            glib::markup_escape_text(&name),
-                            applets::kilobytes(size)
-                        ));
-                        segments.push(Segment { bytes: size, free: false });
-                    }
-                }
-                segments.push(Segment { bytes: free, free: true });
-                parts.push(gettext("○ Free {}").replace("{}", &applets::kilobytes(free)));
                 headline.set_label(&gettext("{} free").replace("{}", &applets::kilobytes(free)));
-                legend.set_markup(&parts.join("    "));
-                note.set_label(&if segments.len() > 1 {
-                    gettext(
-                        "The free space is read from the card. Sizes marked ≈ are estimates: the card gives \
-                         neither them nor its total capacity.",
-                    )
-                } else {
-                    gettext("The free space is read from the card, which does not give its total capacity.")
-                });
-                bar.set(segments, &headline.label());
-                bar.widget().set_visible(true);
-                legend.set_visible(true);
+                note.set_label(&gettext(
+                    "Read from the card, which does not say what each applet takes, nor its total capacity.",
+                ));
             }
             None => {
                 headline.set_label(&gettext("Free Space Not Reported"));
-                legend.set_visible(false);
-                bar.widget().set_visible(false);
                 note.set_label(&gettext("This card does not say how much memory is free, nor its total capacity."));
             }
         }
@@ -1841,13 +1802,6 @@ impl SesameWindow {
                 details.push(gettext("Unknown applet"));
             }
             row.set_subtitle(&details.join(" · "));
-            if let Some(size) = applets::applet_size(applet) {
-                let label = gtk::Label::builder()
-                    .label(format!("≈ {}", applets::kilobytes(size)))
-                    .css_classes(["dim-label", "numeric"])
-                    .build();
-                row.add_suffix(&label);
-            }
             // The whole package goes when this is its only instance, so
             // that its memory comes back.
             let package = applet.load_file.as_ref().filter(|package| {

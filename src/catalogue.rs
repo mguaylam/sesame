@@ -165,15 +165,6 @@ pub fn instance_aid(entry: &Entry, cap: &CapFile) -> Result<Vec<u8>, globalplatf
     }
 }
 
-/// The size a package takes once installed, if Sésame knows it: only when
-/// every build of that package was measured, with the same result, since
-/// the card does not say which build it holds.
-pub fn installed_size(package: &[u8]) -> Option<u32> {
-    let mut sizes = ENTRIES.iter().filter(|entry| entry.package == package).map(|entry| entry.installed_size);
-    let first = sizes.next()??;
-    sizes.all(|size| size == Some(first)).then_some(first)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,9 +182,6 @@ mod tests {
             assert!(entry.load_hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
             assert!(ENTRIES[index + 1..].iter().all(|other| other.load_hash != entry.load_hash));
         }
-        assert_eq!(installed_size(&[0xa0, 0x00, 0x00, 0x06, 0x47]), Some(39_200));
-        // SmartPGP has builds that were not measured.
-        assert_eq!(installed_size(&[0xd2, 0x76, 0x00, 0x01, 0x24, 0x01]), None);
     }
 
     #[test]

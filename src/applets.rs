@@ -69,11 +69,6 @@ pub fn platform_packages(registry: &Registry) -> Vec<&LoadFile> {
     registry.load_files.iter().filter(|f| is_platform_package(&f.aid)).collect()
 }
 
-/// The estimated size of an applet, from its package.
-pub fn applet_size(application: &Application) -> Option<u32> {
-    application.load_file.as_deref().and_then(catalogue::installed_size)
-}
-
 /// The Java Card version of `javacard.framework` versions that are known
 /// for certain.
 pub fn java_card_of_framework(version: (u8, u8)) -> Option<&'static str> {
@@ -186,7 +181,7 @@ pub fn variant_text(variant: &catalogue::Variant) -> String {
 /// load file when it was not measured.
 pub fn installed_size_text(entry: &catalogue::Entry, cap: &CapFile) -> String {
     match entry.installed_size {
-        Some(size) => format!("≈ {}", kilobytes(size)),
+        Some(size) => gettext("≈ {}, measured on a JCOP 4 card").replace("{}", &kilobytes(size)),
         None => gettext("At least {}, not measured").replace("{}", &kilobytes(cap.load_file().len() as u32)),
     }
 }
