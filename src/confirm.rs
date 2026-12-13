@@ -75,6 +75,19 @@ pub struct TestKeyTrial {
     pub device_id: DeviceId,
 }
 
+/// Removing an applet or a package: what it holds is erased for good.
+/// Copies of it are harmless: only a confirmation turns one into a write.
+#[derive(Clone)]
+pub struct AppletRemoval {
+    pub device_id: DeviceId,
+    /// The name shown for it.
+    pub name: String,
+    /// The AID to delete: an instance, or a package.
+    pub aid: Vec<u8>,
+    /// Whether to delete the package's instances with it.
+    pub related: bool,
+}
+
 /// Installing an applet: loading its package and creating its instance.
 pub struct AppletInstall {
     pub device_id: DeviceId,
@@ -102,6 +115,28 @@ pub fn ask<W: 'static>(
     write: W,
     on_confirm: impl FnOnce(Confirmed<W>) + 'static,
 ) {
+    present(parent, question, None, write, on_confirm);
+}
+
+/// Like [`ask`], for writes that erase what cannot be recovered: the
+/// affirmative answer stays disabled until `acknowledgement` is ticked.
+pub fn ask_acknowledged<W: 'static>(
+    parent: &impl IsA<gtk::Widget>,
+    question: Question,
+    acknowledgement: String,
+    write: W,
+    on_confirm: impl FnOnce(Confirmed<W>) + 'static,
+) {
+    present(parent, question, Some(acknowledgement), write, on_confirm);
+}
+
+fn present<W: 'static>(
+    parent: &impl IsA<gtk::Widget>,
+    question: Question,
+    acknowledgement: Option<String>,
+    write: W,
+    on_confirm: impl FnOnce(Confirmed<W>) + 'static,
+) {
     let dialog = adw::AlertDialog::builder()
         .heading(&question.heading)
         .body(&question.body)
@@ -114,10 +149,25 @@ pub fn ask<W: 'static>(
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
 
+    let check = acknowledgement.map(|text| {
+        let label = gtk::Label::builder().label(text).wrap(true).xalign(0.0).build();
+        let check = gtk::CheckButton::builder().child(&label).build();
+        dialog.set_extra_child(Some(&check));
+        dialog.set_response_enabled("confirm", false);
+        let weak = dialog.downgrade();
+        check.connect_toggled(move |check| {
+            if let Some(dialog) = weak.upgrade() {
+                dialog.set_response_enabled("confirm", check.is_active());
+            }
+        });
+        check
+    });
+
     let pending = RefCell::new(Some((write, on_confirm)));
     dialog.connect_response(None, move |_, response| {
         if let Some((write, on_confirm)) = pending.take()
             && response == "confirm"
+            && check.as_ref().is_none_or(gtk::CheckButton::is_active)
         {
             on_confirm(Confirmed(write));
         }

@@ -165,6 +165,55 @@ pub fn finding_text(finding: &Finding) -> (String, String) {
     }
 }
 
+/// What a removal deletes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemovalKind {
+    /// An applet Sésame knows.
+    Applet(Known),
+    /// An applet it does not know.
+    Unknown,
+    /// A package without an applet.
+    Package,
+}
+
+/// What a removal erases, in one or two sentences.
+///
+/// `reinstallable` says whether Sésame can put back what is removed, from
+/// the file of a recognized build; when it cannot, the text says so.
+pub fn removal_consequence(kind: RemovalKind, reinstallable: bool) -> String {
+    let erased = match kind {
+        RemovalKind::Applet(Known::Fido) => gettext(
+            "This erases every passkey on the card, for good. Sites that use them will no longer accept this card: \
+             add another way to sign in to them first.",
+        ),
+        RemovalKind::Applet(Known::OpenPgp) => gettext(
+            "This erases its signing, encryption and SSH keys, for good. Keys made on the card have no other copy: \
+             what they encrypted can no longer be decrypted.",
+        ),
+        RemovalKind::Applet(Known::Piv) => gettext("This erases its certificates and keys, for good."),
+        RemovalKind::Unknown => gettext("This erases everything this applet holds, for good."),
+        RemovalKind::Package => gettext("This removes the package and frees its memory."),
+    };
+    if reinstallable {
+        erased
+    } else {
+        format!(
+            "{erased} {}",
+            gettext("Sésame cannot put it back, even from a file: it may be gone from this card for good.")
+        )
+    }
+}
+
+/// What the user must tick before a removal that erases passkeys, or that
+/// Sésame cannot undo.
+pub fn removal_acknowledgement(kind: RemovalKind, reinstallable: bool) -> Option<String> {
+    match kind {
+        RemovalKind::Applet(Known::Fido) => Some(gettext("I understand that every passkey on this card will be erased")),
+        _ if !reinstallable => Some(gettext("I understand that Sésame cannot put it back")),
+        _ => None,
+    }
+}
+
 /// Why an installation failed, and what was left on the card.
 pub fn install_failure_message(failure: &install::Failure) -> String {
     let reason = match &failure.error {

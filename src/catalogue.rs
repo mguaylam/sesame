@@ -49,6 +49,12 @@ pub struct Entry {
 }
 
 /// The known builds.
+/// Whether Sésame can install the package `aid` again, from the file of
+/// one of its recognized builds.
+pub fn installs_package(aid: &[u8]) -> bool {
+    ENTRIES.iter().any(|entry| entry.package == aid)
+}
+
 pub const ENTRIES: [Entry; 2] = [
     Entry {
         name: "FIDO2Applet",
