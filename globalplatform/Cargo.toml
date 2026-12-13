@@ -27,10 +27,15 @@ des = "0.9"
 getrandom = "0.4"
 iso7816 = { package = "sesame-iso7816", path = "../iso7816", default-features = false }
 log = "0.4"
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 pcsc = { version = "2.9", optional = true }
+sha2 = "0.11"
 thiserror = "2"
 zeroize = { version = "1.9", features = ["derive"] }
 
 [[example]]
 name = "info"
 required-features = ["pcsc"]
+
+[[example]]
+name = "cap"
