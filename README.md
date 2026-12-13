@@ -63,9 +63,10 @@ every passkey on the card.
   card's cryptogram is checked before Sésame authenticates, which stops most
   wrong keys before they count as an attempt; the cryptogram does not cover
   every key, so some wrong keys still cost one.
-- A removal says what it erases before you confirm, and removing FIDO2
-  needs a box ticked first. When an installation fails, Sésame deletes the
-  package it was loading, and says so if the card refuses.
+- A removal says what it erases before you confirm. Removing FIDO2, or
+  anything Sésame cannot install again, such as a package that came with
+  the card, needs a box ticked first. When an installation fails, Sésame
+  deletes the package it was loading, and says so if the card refuses.
 - Sésame never locks or terminates a card, and installs only the builds of
   applets it recognizes by the hash of their code.
 - There is no `authenticatorReset`. Of `authenticatorConfig`, only the

@@ -1358,6 +1358,9 @@ impl SesameWindow {
 
     /// A button that asks to remove an applet or a package.
     fn remove_button(&self, removal: AppletRemoval, kind: applets::RemovalKind) -> gtk::Button {
+        // Sésame can put back only a whole package it recognizes.
+        let whole_package = removal.related || matches!(kind, applets::RemovalKind::Package);
+        let reinstallable = whole_package && catalogue::installs_package(&removal.aid);
         let button = gtk::Button::builder()
             .icon_name("user-trash-symbolic")
             .valign(gtk::Align::Center)
@@ -1367,16 +1370,16 @@ impl SesameWindow {
         button.connect_clicked(glib::clone!(
             #[weak(rename_to = window)]
             self,
-            move |_| window.confirm_removal(removal.clone(), kind)
+            move |_| window.confirm_removal(removal.clone(), kind, reinstallable)
         ));
         button
     }
 
     /// Asks to confirm a removal, saying what it erases, then sends it.
-    fn confirm_removal(&self, removal: AppletRemoval, kind: applets::RemovalKind) {
+    fn confirm_removal(&self, removal: AppletRemoval, kind: applets::RemovalKind, reinstallable: bool) {
         let question = Question {
             heading: gettext("Remove {}?").replace("{}", &removal.name),
-            body: applets::removal_consequence(kind),
+            body: applets::removal_consequence(kind, reinstallable),
             action: gettext("_Remove"),
             destructive: true,
         };
@@ -1388,7 +1391,7 @@ impl SesameWindow {
                 window.send(Request::RemoveApplet(removal));
             }
         );
-        match applets::removal_acknowledgement(kind) {
+        match applets::removal_acknowledgement(kind, reinstallable) {
             Some(acknowledgement) => confirm::ask_acknowledged(self, question, acknowledgement, removal, on_confirm),
             None => confirm::ask(self, question, removal, on_confirm),
         }

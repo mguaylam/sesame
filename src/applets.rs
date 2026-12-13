@@ -177,8 +177,11 @@ pub enum RemovalKind {
 }
 
 /// What a removal erases, in one or two sentences.
-pub fn removal_consequence(kind: RemovalKind) -> String {
-    match kind {
+///
+/// `reinstallable` says whether Sésame can put back what is removed, from
+/// the file of a recognized build; when it cannot, the text says so.
+pub fn removal_consequence(kind: RemovalKind, reinstallable: bool) -> String {
+    let erased = match kind {
         RemovalKind::Applet(Known::Fido) => gettext(
             "This erases every passkey on the card, for good. Sites that use them will no longer accept this card: \
              add another way to sign in to them first.",
@@ -190,13 +193,23 @@ pub fn removal_consequence(kind: RemovalKind) -> String {
         RemovalKind::Applet(Known::Piv) => gettext("This erases its certificates and keys, for good."),
         RemovalKind::Unknown => gettext("This erases everything this applet holds, for good."),
         RemovalKind::Package => gettext("This removes the package and frees its memory."),
+    };
+    if reinstallable {
+        erased
+    } else {
+        format!(
+            "{erased} {}",
+            gettext("Sésame cannot put it back, even from a file: it may be gone from this card for good.")
+        )
     }
 }
 
-/// What the user must tick before a removal that erases passkeys.
-pub fn removal_acknowledgement(kind: RemovalKind) -> Option<String> {
+/// What the user must tick before a removal that erases passkeys, or that
+/// Sésame cannot undo.
+pub fn removal_acknowledgement(kind: RemovalKind, reinstallable: bool) -> Option<String> {
     match kind {
         RemovalKind::Applet(Known::Fido) => Some(gettext("I understand that every passkey on this card will be erased")),
+        _ if !reinstallable => Some(gettext("I understand that Sésame cannot put it back")),
         _ => None,
     }
 }
