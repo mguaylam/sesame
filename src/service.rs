@@ -34,7 +34,7 @@ use iso7816::Secret;
 
 use crate::catalogue::Entry;
 use crate::confirm::{
-    AlwaysUvChange, AppletInstall, CardPinWrite, Confirmed, Deletion, PinChange, SignaturePinChange, TestKeyTrial,
+    AlwaysUvChange, AppletInstall, AppletRemoval, CardPinWrite, Confirmed, Deletion, PinChange, SignaturePinChange, TestKeyTrial,
 };
 use crate::demo::{self, DemoCard};
 use crate::device::DeviceId;
@@ -72,6 +72,8 @@ pub enum Request {
     /// Install an applet with the admin keys given last, in one secure
     /// channel.
     InstallApplet(Confirmed<AppletInstall>),
+    /// Delete an applet or a package with the admin keys given last.
+    RemoveApplet(Confirmed<AppletRemoval>),
     /// Disconnect, dropping the PIN token.
     Close(DeviceId),
 }
@@ -103,6 +105,10 @@ pub enum Event {
     AppletInstalled { device_id: DeviceId, entry: &'static Entry, view: Box<AdminView> },
     /// Installing an applet failed.
     AppletInstallFailed { device_id: DeviceId, entry: &'static Entry, failure: install::Failure },
+    /// An applet or package was deleted; `view` is the card read again.
+    AppletRemoved { device_id: DeviceId, name: String, view: Box<AdminView> },
+    /// Deleting an applet or package failed.
+    AppletRemovalFailed { device_id: DeviceId, name: String, error: globalplatform::Error },
     /// The OpenPGP and PIV counters were read.
     CardStatus { device_id: DeviceId, apps: CardApps },
     /// An OpenPGP or PIV PIN was changed or unblocked.
@@ -389,6 +395,7 @@ impl Worker {
                 None
             }
             Request::InstallApplet(install) => Some(self.install_applet(install)),
+            Request::RemoveApplet(removal) => Some(self.remove_applet(removal)),
             Request::CardStatus(device_id) => {
                 let apps = self.card_apps(&device_id);
                 Some(Event::CardStatus { device_id, apps })
@@ -496,6 +503,28 @@ impl Worker {
             Err(failure) => {
                 log::debug!("installing an applet failed: {failure}");
                 Event::AppletInstallFailed { device_id, entry, failure }
+            }
+        }
+    }
+
+    /// Deletes an applet or a package through one secure channel opened
+    /// with the keys that unlocked the card.
+    fn remove_applet(&mut self, removal: Confirmed<AppletRemoval>) -> Event {
+        let AppletRemoval { device_id, name, aid, related } = removal.get();
+        let (device_id, name) = (device_id.clone(), name.clone());
+        let scp02_i = self.scp02_i(&device_id);
+        let result = match (self.cards.get_mut(&device_id), self.admin_keys.get(&device_id)) {
+            (Some(card), Some(keys)) => card.transaction(|card| {
+                let mut session = globalplatform::scp::open(card, keys, scp02_i)?;
+                install::remove(&mut session, aid, *related)
+            }),
+            _ => Err(globalplatform::Error::Malformed("the admin keys were forgotten")),
+        };
+        match result {
+            Ok(view) => Event::AppletRemoved { device_id, name, view: Box::new(view) },
+            Err(error) => {
+                log::debug!("deleting an applet failed: {error}");
+                Event::AppletRemovalFailed { device_id, name, error }
             }
         }
     }

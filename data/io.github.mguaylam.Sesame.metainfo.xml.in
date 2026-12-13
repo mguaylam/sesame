@@ -19,6 +19,11 @@
       application, as used by GnuPG, and of the PIV application.
     </p>
     <p>
+      With the admin keys of a Java Card, Sésame shows its applets and free
+      memory, installs FIDO2Applet or SmartPGP from their files, and removes
+      applets.
+    </p>
+    <p>
       Every change to a key asks for confirmation first, and the PIN is never
       stored.
     </p>

@@ -22,7 +22,7 @@ use crate::change_pin_dialog::{Attempts, ChangePinDialog, Typed};
 use crate::config::APP_ID;
 use crate::catalogue::Factory;
 use crate::confirm::{
-    self, AlwaysUvChange, AppletInstall, CardPinWrite, Confirmed, Deletion, PinChange, Question, SignaturePinChange, TestKeyTrial,
+    self, AlwaysUvChange, AppletInstall, AppletRemoval, CardPinWrite, Confirmed, Deletion, PinChange, Question, SignaturePinChange, TestKeyTrial,
 };
 use crate::device::DeviceId;
 use crate::format;
@@ -456,6 +456,24 @@ impl SesameWindow {
                     Some(dialog) => dialog.fail(&message),
                     None => self.toast(&message),
                 }
+            }
+            Event::AppletRemoved { device_id, name, view } => {
+                self.set_writing(false);
+                self.imp().card_changed.set(true);
+                if self.imp().admin_view.borrow().as_ref().is_some_and(|(id, _)| *id == device_id) {
+                    self.show_admin_view(device_id, view);
+                }
+                self.toast(&gettext("{} was removed.").replace("{}", &name));
+            }
+            Event::AppletRemovalFailed { name, error, .. } => {
+                self.set_writing(false);
+                let reason = match error {
+                    globalplatform::Error::StatusWord(0x6985) => {
+                        gettext("The card refused: another package may still need it.")
+                    }
+                    other => applets::error_message(&other),
+                };
+                self.toast(&gettext("{name} was not removed. {reason}").replace("{name}", &name).replace("{reason}", &reason));
             }
             Event::AdminFailed { device_id, error } => {
                 let message = applets::error_message(&error);
@@ -1338,6 +1356,44 @@ impl SesameWindow {
         );
     }
 
+    /// A button that asks to remove an applet or a package.
+    fn remove_button(&self, removal: AppletRemoval, kind: applets::RemovalKind) -> gtk::Button {
+        let button = gtk::Button::builder()
+            .icon_name("user-trash-symbolic")
+            .valign(gtk::Align::Center)
+            .tooltip_text(gettext("Remove {}").replace("{}", &removal.name))
+            .css_classes(["flat"])
+            .build();
+        button.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| window.confirm_removal(removal.clone(), kind)
+        ));
+        button
+    }
+
+    /// Asks to confirm a removal, saying what it erases, then sends it.
+    fn confirm_removal(&self, removal: AppletRemoval, kind: applets::RemovalKind) {
+        let question = Question {
+            heading: gettext("Remove {}?").replace("{}", &removal.name),
+            body: applets::removal_consequence(kind),
+            action: gettext("_Remove"),
+            destructive: true,
+        };
+        let on_confirm = glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |removal: Confirmed<AppletRemoval>| {
+                window.set_writing(true);
+                window.send(Request::RemoveApplet(removal));
+            }
+        );
+        match applets::removal_acknowledgement(kind) {
+            Some(acknowledgement) => confirm::ask_acknowledged(self, question, acknowledgement, removal, on_confirm),
+            None => confirm::ask(self, question, removal, on_confirm),
+        }
+    }
+
     /// Says what to change right after an installation.
     fn invite_to_change_factory_state(&self, entry: &catalogue::Entry) {
         let body = match entry.factory {
@@ -1580,6 +1636,18 @@ impl SesameWindow {
                     .build();
                 row.add_suffix(&label);
             }
+            // The whole package goes when this is its only instance, so
+            // that its memory comes back.
+            let package = applet.load_file.as_ref().filter(|package| {
+                !compat::is_platform_package(package)
+                    && registry.applications.iter().filter(|a| a.load_file.as_ref() == Some(*package)).count() == 1
+            });
+            let name = row.title().to_string();
+            let removal = match package {
+                Some(package) => AppletRemoval { device_id: device_id.clone(), name, aid: package.clone(), related: true },
+                None => AppletRemoval { device_id: device_id.clone(), name, aid: applet.aid.clone(), related: false },
+            };
+            row.add_suffix(&self.remove_button(removal, known.map(applets::RemovalKind::Applet).unwrap_or(applets::RemovalKind::Unknown)));
             self.add_admin_row(&imp.installed_group, &row);
         }
 
@@ -1612,7 +1680,15 @@ impl SesameWindow {
                 ))
                 .build();
             for package in others {
-                expander.add_row(&package_row(package));
+                let row = package_row(package);
+                let removal = AppletRemoval {
+                    device_id: device_id.clone(),
+                    name: applets::hex(&package.aid),
+                    aid: package.aid.clone(),
+                    related: false,
+                };
+                row.add_suffix(&self.remove_button(removal, applets::RemovalKind::Package));
+                expander.add_row(&row);
             }
             self.add_admin_row(&imp.packages_group, &expander);
         }

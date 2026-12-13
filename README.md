@@ -17,7 +17,9 @@ stores, and chooses whether it asks for the PIN every time.
 It talks to USB keys over HID and to cards over PC/SC, so it also works with
 Java Cards running [FIDO2Applet](https://github.com/BryanJacobs/FIDO2Applet)
 in an ordinary smart card reader. On cards, it also manages the PINs of the
-OpenPGP application, as used by GnuPG, and of the PIV application.
+OpenPGP application, as used by GnuPG, and of the PIV application. With the
+admin keys of a Java Card, it shows what the card holds, installs
+FIDO2Applet or SmartPGP from their files, and removes applets.
 
 ![Sésame showing a smart card with FIDO2, OpenPGP and PIV](data/screenshots/main.png)
 
@@ -30,6 +32,9 @@ OpenPGP application, as used by GnuPG, and of the PIV application.
 - Change the OpenPGP user and admin PINs, unblock the user PIN, and choose
   whether each signature needs the PIN
 - Change the PIV PIN and PUK, and unblock the PIN
+- With a Java Card's admin keys (SCP02 or SCP03), see its applets, packages
+  and free memory, check a FIDO2Applet or SmartPGP file against the card,
+  install it, and remove applets
 - Follow keys and cards as they come and go, contact and contactless
 - Show a card once even when a bridge such as
   [fido2-hid-bridge](https://github.com/BryanJacobs/fido2-hid-bridge) also
@@ -37,8 +42,10 @@ OpenPGP application, as used by GnuPG, and of the PIV application.
 
 ## Security
 
-Sésame writes to a key only after you confirm, never keeps a PIN, and cannot
-reset a key.
+Sésame writes to a key only after you confirm, and never keeps a PIN or an
+admin key. It does not reset FIDO2 keys, but it can remove an applet from a
+Java Card, which erases what the applet holds: removing FIDO2Applet erases
+every passkey on the card.
 
 - Every write (a PIN, a setting, a deletion) asks for confirmation first. The
   thread that talks to cards only accepts writes wrapped in a value that the
@@ -48,7 +55,19 @@ reset a key.
 - PINs, shared secrets and PIN tokens are wiped from memory once used. PIN
   tokens never leave the thread that talks to cards, and are dropped when the
   passkeys page closes, when the key goes away and when the window closes.
-- Logs carry command names, status codes and lengths, never PINs or tokens.
+- Logs carry command names, status codes and lengths, never PINs, tokens or
+  keys.
+- The admin keys of a Java Card are typed for each visit to its applets page,
+  kept in memory only while that page is open, and never saved. Each unlock
+  is one attempt. The public factory keys are tried only when you ask. The
+  card's cryptogram is checked before Sésame authenticates, which stops most
+  wrong keys before they count as an attempt; the cryptogram does not cover
+  every key, so some wrong keys still cost one.
+- A removal says what it erases before you confirm, and removing FIDO2
+  needs a box ticked first. When an installation fails, Sésame deletes the
+  package it was loading, and says so if the card refuses.
+- Sésame never locks or terminates a card, and installs only the builds of
+  applets it recognizes by the hash of their code.
 - There is no `authenticatorReset`. Of `authenticatorConfig`, only the
   alwaysUv toggle is used, and only when the current value differs from the
   one asked for.
