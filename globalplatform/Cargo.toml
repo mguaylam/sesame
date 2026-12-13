@@ -20,6 +20,11 @@ pcsc = ["iso7816/pcsc", "dep:pcsc"]
 demo = []
 
 [dependencies]
+aes = "0.9"
+cipher = "0.5"
+cmac = "0.8"
+des = "0.9"
+getrandom = "0.4"
 iso7816 = { package = "sesame-iso7816", path = "../iso7816", default-features = false }
 log = "0.4"
 pcsc = { version = "2.9", optional = true }
