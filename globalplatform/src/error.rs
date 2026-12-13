@@ -26,6 +26,10 @@ pub enum Error {
     /// a failed attempt on most cards.
     #[error("the card refused the keys")]
     KeysRefused,
+    /// SCP03 only: the card took the MAC key, but refused the first
+    /// encrypted command, so the encryption key (ENC) is wrong.
+    #[error("the card refused data encrypted with this encryption key")]
+    EncryptionKeyRefused,
     /// The card refuses any further authentication.
     #[error("the card no longer accepts authentication")]
     AuthenticationBlocked,

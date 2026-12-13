@@ -87,6 +87,9 @@ pub struct Session<'c> {
     protocol: Protocol,
     key_version: u8,
     state: State,
+    /// Whether the card accepted encrypted data in this channel, which
+    /// proves the encryption key.
+    decrypted: bool,
 }
 
 /// Opens a secure channel with `keys` on the Issuer Security Domain.
@@ -173,6 +176,7 @@ fn scp02<'c>(card: &'c mut dyn Card, keys: &StaticKeys, i: u8, host_challenge: [
         card,
         protocol: Protocol::Scp02 { i },
         key_version: 0,
+        decrypted: false,
         state: State::Scp02 { enc, mac, dek, icv_encryption: i & 0x10 != 0, last_mac: c_mac },
     };
     session.external_authenticate(&[&host_cryptogram[..], &c_mac].concat())
@@ -205,6 +209,7 @@ fn scp03<'c>(card: &'c mut dyn Card, keys: &StaticKeys, host_challenge: [u8; 8],
         card,
         protocol: Protocol::Scp03 { i },
         key_version: 0,
+        decrypted: false,
         state: State::Scp03 { enc, mac, dek: Zeroizing::new(keys.dek.to_vec()), chain, counter: 0 },
     };
     session.external_authenticate(&[&host_cryptogram[..], &chain[..8]].concat())
@@ -237,7 +242,17 @@ impl<'c> Session<'c> {
     /// encrypted.
     pub(crate) fn send(&mut self, command: &Command) -> Result<Response> {
         let wrapped = self.wrap(command)?;
-        apdu::transmit(self.card, &wrapped)
+        let response = apdu::transmit(self.card, &wrapped)?;
+        if !command.data.is_empty() && !self.decrypted {
+            match (self.protocol, response.sw) {
+                // The SCP03 cryptograms only prove the MAC key: a card that
+                // refuses the first encrypted command could not decrypt it.
+                (Protocol::Scp03 { .. }, SW_SECURITY_STATUS_NOT_SATISFIED) => return Err(Error::EncryptionKeyRefused),
+                (_, SW_OK) => self.decrypted = true,
+                _ => {}
+            }
+        }
+        Ok(response)
     }
 
     fn wrap(&mut self, command: &Command) -> Result<Command> {
@@ -371,7 +386,7 @@ mod tests {
         let [_, mac, dek] = FakeIsd::sample_key_bytes();
         let keys = StaticKeys::new(&[0x11; 16], &mac, &dek).unwrap();
         let mut session = open(&mut card, &keys, None).unwrap();
-        assert_eq!(read_registry(&mut session).unwrap_err(), Error::StatusWord(0x6982));
+        assert_eq!(read_registry(&mut session).unwrap_err(), Error::EncryptionKeyRefused);
         assert_eq!(card.failed_authentications, 0);
     }
 
