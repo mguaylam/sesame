@@ -195,6 +195,8 @@ mod imp {
         #[template_child]
         pub installed_group: TemplateChild<adw::PreferencesGroup>,
         #[template_child]
+        pub available_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
         pub packages_group: TemplateChild<adw::PreferencesGroup>,
         #[template_child]
         pub keys_group: TemplateChild<adw::PreferencesGroup>,
@@ -1400,13 +1402,21 @@ impl SesameWindow {
             Ok(instance) => instance,
             Err(error) => return self.toast(&applets::error_message(&error)),
         };
-        let question = Question {
-            heading: gettext("Install {}?").replace("{}", entry.name),
-            body: gettext(
+        let body = match entry.installed_size {
+            Some(size) => gettext(
                 "It takes about {size} of the card's memory. Keep the card in the reader until it is done. If the \
                  card refuses it, Sésame removes what it loaded.",
             )
-            .replace("{size}", &applets::kilobytes(entry.installed_size)),
+            .replace("{size}", &applets::kilobytes(size)),
+            None => gettext(
+                "It takes at least {size} of the card's memory. Keep the card in the reader until it is done. If \
+                 the card refuses it, Sésame removes what it loaded.",
+            )
+            .replace("{size}", &applets::kilobytes(cap.load_file().len() as u32)),
+        };
+        let question = Question {
+            heading: gettext("Install {}?").replace("{}", entry.name),
+            body,
             action: gettext("_Install"),
             destructive: false,
         };
@@ -1519,6 +1529,40 @@ impl SesameWindow {
                 }
             ),
         );
+    }
+
+    /// A button that opens the release page of a recognized applet in the
+    /// browser, through the portal: Sésame itself has no network access.
+    fn release_button(&self, entry: &'static catalogue::Entry) -> gtk::Button {
+        let button = gtk::Button::builder()
+            .label(gettext("_Get"))
+            .use_underline(true)
+            .valign(gtk::Align::Center)
+            .tooltip_text(gettext("Open the release page of {}").replace("{}", entry.name))
+            .build();
+        let failed = gettext("The release page could not be opened.");
+        button.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                let failed = failed.clone();
+                gtk::UriLauncher::new(entry.release_page).launch(
+                    Some(&window),
+                    gio::Cancellable::NONE,
+                    glib::clone!(
+                        #[weak]
+                        window,
+                        move |result| {
+                            if let Err(error) = result {
+                                log::debug!("opening a release page failed: {error}");
+                                window.toast(&failed);
+                            }
+                        }
+                    ),
+                );
+            }
+        ));
+        button
     }
 
     /// A button that asks to remove an applet or a package.
@@ -1671,7 +1715,7 @@ impl SesameWindow {
         let Some((view_id, view)) = view_guard.as_ref() else { return };
         let Some(entry) = catalogue::find(cap) else {
             let (major, minor) = cap.package.version;
-            let names: Vec<&str> = catalogue::ENTRIES.iter().map(|entry| entry.name).collect();
+            let names: Vec<&str> = catalogue::projects().map(|entry| entry.name).collect();
             let dialog = adw::AlertDialog::builder()
                 .heading(gettext("Unknown Applet"))
                 .body(
@@ -1689,7 +1733,7 @@ impl SesameWindow {
             dialog.present(Some(self));
             return;
         };
-        let findings = compat::check(cap, view, Some(entry.installed_size));
+        let findings = compat::check(cap, view, entry.installed_size);
         let device_id = view_id.clone();
         drop(view_guard);
         let dialog = AppletFileDialog::new(
@@ -1817,6 +1861,28 @@ impl SesameWindow {
             };
             row.add_suffix(&self.remove_button(removal, known.map(applets::RemovalKind::Applet).unwrap_or(applets::RemovalKind::Unknown)));
             self.add_admin_row(&imp.installed_group, &row);
+        }
+
+        // The applets Sésame recognizes, with where to get them.
+        for entry in catalogue::projects() {
+            let row = adw::ActionRow::builder()
+                .use_markup(false)
+                .title(entry.name)
+                .subtitle(
+                    gettext("{purpose} · version {version} · {files}")
+                        .replace("{purpose}", &entry.known.purpose())
+                        .replace("{version}", entry.version)
+                        .replace("{files}", entry.files),
+                )
+                .subtitle_lines(3)
+                .build();
+            if registry.load_files.iter().any(|file| file.aid == entry.package) {
+                let label = gtk::Label::builder().label(gettext("On This Card")).css_classes(["dim-label"]).build();
+                row.add_suffix(&label);
+            } else {
+                row.add_suffix(&self.release_button(entry));
+            }
+            self.add_admin_row(&imp.available_group, &row);
         }
 
         // Packages.
