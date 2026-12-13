@@ -20,8 +20,8 @@
     </p>
     <p>
       With the admin keys of a Java Card, Sésame shows its applets and free
-      memory, installs FIDO2Applet or SmartPGP from their files, and removes
-      applets.
+      memory, installs FIDO2Applet or SmartPGP from their files, removes
+      applets, and replaces its admin keys.
     </p>
     <p>
       Every change to a key asks for confirmation first, and the PIN is never

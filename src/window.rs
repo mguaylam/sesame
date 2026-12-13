@@ -10,19 +10,21 @@ use ctap2::pcsc::Reader;
 use ctap2::{AuthenticatorInfo, CredentialId, Pin, PinRetries};
 use globalplatform::info::{KeyKind, Reported};
 use globalplatform::cap::MAX_FILE_SIZE;
-use globalplatform::{AdminView, CapError, CapFile, CardInfo, StaticKeys, compat, install};
+use globalplatform::{AdminView, CapError, CapFile, CardInfo, Protocol, StaticKeys, compat, install, key_change};
+use zeroize::Zeroizing;
 use gtk::{gio, glib};
 use iso7816::Secret;
 
 use crate::admin_keys_dialog::AdminKeysDialog;
 use crate::applet_file_dialog::AppletFileDialog;
+use crate::key_change_dialog::KeyChangeDialog;
 use crate::{applets, catalogue};
 use crate::card_pins::{self, CardApps, CardPinKind};
 use crate::change_pin_dialog::{Attempts, ChangePinDialog, Typed};
 use crate::config::APP_ID;
 use crate::catalogue::Factory;
 use crate::confirm::{
-    self, AlwaysUvChange, AppletInstall, AppletRemoval, CardPinWrite, Confirmed, Deletion, PinChange, Question, SignaturePinChange, TestKeyTrial,
+    self, AlwaysUvChange, AppletInstall, AppletRemoval, CardPinWrite, KeyChange, Confirmed, Deletion, PinChange, Question, SignaturePinChange, TestKeyTrial,
 };
 use crate::device::DeviceId;
 use crate::format;
@@ -199,6 +201,8 @@ mod imp {
         #[template_child]
         pub keyset_row: TemplateChild<adw::ActionRow>,
         #[template_child]
+        pub change_keys_row: TemplateChild<adw::ButtonRow>,
+        #[template_child]
         pub passkeys_nav_page: TemplateChild<adw::NavigationPage>,
         #[template_child]
         pub passkeys_stack: TemplateChild<gtk::Stack>,
@@ -241,6 +245,12 @@ mod imp {
         /// Whether the card was written to since it was unlocked: its page
         /// is read again when the keys are forgotten.
         pub card_changed: Cell<bool>,
+        pub key_dialog: RefCell<Option<(DeviceId, Rc<KeyChangeDialog>)>>,
+        /// The length of the admin keys that unlocked the card, in bytes.
+        pub admin_key_length: Cell<usize>,
+        /// Whether the card took new keys without proving them: closing the
+        /// key dialog then leaves the applets page.
+        pub keys_unverified: Cell<bool>,
         /// The card whose content is on the applets page, as last read.
         pub admin_view: RefCell<Option<(DeviceId, Box<AdminView>)>>,
         /// The rows filled in from the registry, to remove on the next
@@ -344,6 +354,11 @@ impl SesameWindow {
             #[weak(rename_to = window)]
             self,
             move |_| window.ask_for_admin_keys()
+        ));
+        imp.change_keys_row.connect_activated(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| window.ask_for_new_keys()
         ));
         imp.pin_row.connect_activated(glib::clone!(
             #[weak(rename_to = window)]
@@ -455,6 +470,58 @@ impl SesameWindow {
                 match self.applet_dialog_for(&device_id) {
                     Some(dialog) => dialog.fail(&message),
                     None => self.toast(&message),
+                }
+            }
+            Event::AdminKeysChanged { device_id, view, old_set_remains } => {
+                self.set_writing(false);
+                self.imp().card_changed.set(true);
+                if let Some(dialog) = self.key_dialog_for(&device_id) {
+                    dialog.close();
+                }
+                if self.imp().admin_view.borrow().as_ref().is_some_and(|(id, _)| *id == device_id) {
+                    self.show_admin_view(device_id, view);
+                }
+                if old_set_remains {
+                    let dialog = adw::AlertDialog::builder()
+                        .heading(gettext("Factory Keys Still Work"))
+                        .body(gettext(
+                            "The card kept its factory key set beside the new one: anyone with the public factory \
+                             keys can still administer it.",
+                        ))
+                        .build();
+                    dialog.add_response("close", &gettext("_Close"));
+                    dialog.present(Some(self));
+                } else {
+                    self.toast(&gettext("The admin keys were changed. Use the new ones from now on."));
+                }
+            }
+            Event::AdminKeysChangeFailed { device_id, failure } => {
+                self.set_writing(false);
+                let message = match &failure {
+                    key_change::Failure::NothingChanged(error) => format!(
+                        "{} {}",
+                        applets::error_message(error),
+                        gettext("Nothing was changed: the current keys still work.")
+                    ),
+                    key_change::Failure::Unverified(error) => {
+                        self.imp().keys_unverified.set(true);
+                        self.imp().card_changed.set(true);
+                        format!(
+                            "{} {}",
+                            gettext(
+                                "The card took the new keys, but they could not be proved. Keep both the old and \
+                                 the new keys, and unlock the card again with the new ones.",
+                            ),
+                            applets::error_message(error)
+                        )
+                    }
+                };
+                match self.key_dialog_for(&device_id) {
+                    Some(dialog) => dialog.fail(&message),
+                    None => self.toast(&message),
+                }
+                if self.key_dialog_for(&device_id).is_none() && self.imp().keys_unverified.take() {
+                    self.imp().device_view.pop_to_tag("overview");
                 }
             }
             Event::AppletRemoved { device_id, name, view } => {
@@ -856,6 +923,9 @@ impl SesameWindow {
         if let Some(dialog) = self.applet_dialog_for(device_id) {
             dialog.close();
         }
+        if let Some(dialog) = self.key_dialog_for(device_id) {
+            dialog.close();
+        }
         if imp.unlocked.borrow().as_ref() == Some(device_id) {
             imp.device_view.pop_to_tag("overview");
             self.toast(&gettext("The security key was removed. Its passkeys are no longer shown."));
@@ -1239,6 +1309,7 @@ impl SesameWindow {
                 Ok(()),
                 move |[enc, mac, dek]| {
                     let keys = StaticKeys::from_hex(&enc, &mac, &dek).map_err(applets::key_message)?;
+                    window.imp().admin_key_length.set(keys.len());
                     window.send(Request::AdminUnlock { device_id: device_id.clone(), keys });
                     Ok(())
                 }
@@ -1282,6 +1353,7 @@ impl SesameWindow {
                 #[weak(rename_to = window)]
                 self,
                 move |trial: Confirmed<TestKeyTrial>| {
+                    window.imp().admin_key_length.set(globalplatform::keys::TEST_KEY.len());
                     if let Some(dialog) = window.admin_dialog_for(&trial.get().device_id) {
                         dialog.set_busy();
                     }
@@ -1351,6 +1423,99 @@ impl SesameWindow {
                     dialog.set_busy();
                     window.set_writing(true);
                     window.send(Request::InstallApplet(install));
+                }
+            ),
+        );
+    }
+
+    fn key_dialog_for(&self, device_id: &DeviceId) -> Option<Rc<KeyChangeDialog>> {
+        match &*self.imp().key_dialog.borrow() {
+            Some((id, dialog)) if id == device_id => Some(dialog.clone()),
+            _ => None,
+        }
+    }
+
+    /// Makes new random admin keys and shows them, to replace the current
+    /// ones once the user saved them.
+    fn ask_for_new_keys(&self) {
+        let imp = self.imp();
+        let (device_id, des, current_version) = {
+            let view = imp.admin_view.borrow();
+            let Some((device_id, view)) = view.as_ref() else { return };
+            (device_id.clone(), matches!(view.protocol, Protocol::Scp02 { .. }), view.key_version)
+        };
+        let keys = match StaticKeys::random(imp.admin_key_length.get(), des) {
+            Ok(keys) => keys,
+            Err(error) => return self.toast(&applets::error_message(&error)),
+        };
+        let hex = keys.to_hex();
+        drop(keys);
+        let replaces_initial = current_version == 0xff;
+        let check_dek = {
+            let hex = hex.clone();
+            move |text: &str| StaticKeys::from_hex(&hex[0], &hex[1], &hex[2]).is_ok_and(|keys| keys.dek_matches(text))
+        };
+        let shown = hex.clone();
+        let dialog = KeyChangeDialog::new(
+            &shown,
+            replaces_initial,
+            check_dek,
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                #[strong]
+                device_id,
+                move || window.confirm_key_change(&device_id, &hex, replaces_initial)
+            ),
+        );
+        dialog.connect_closed(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move || {
+                let imp = window.imp();
+                imp.key_dialog.take();
+                if imp.keys_unverified.take() {
+                    imp.device_view.pop_to_tag("overview");
+                }
+            }
+        ));
+        imp.key_dialog.replace(Some((device_id, dialog.clone())));
+        dialog.present(self);
+    }
+
+    /// Asks to confirm the key change, saying what losing the keys means,
+    /// then sends it.
+    fn confirm_key_change(&self, device_id: &DeviceId, hex: &[Zeroizing<String>; 3], replaces_initial: bool) {
+        let Ok(keys) = StaticKeys::from_hex(&hex[0], &hex[1], &hex[2]) else { return };
+        let body = if replaces_initial {
+            gettext(
+                "The factory keys stop working. Without the new keys, no applet can ever be installed or removed on \
+                 this card again, and nobody can recover them.",
+            )
+        } else {
+            gettext(
+                "The current keys stop working. Without the new keys, no applet can ever be installed or removed on \
+                 this card again, and nobody can recover them.",
+            )
+        };
+        let question = Question {
+            heading: gettext("Change the Admin Keys?"),
+            body,
+            action: gettext("_Change Keys"),
+            destructive: true,
+        };
+        confirm::ask(
+            self,
+            question,
+            KeyChange { device_id: device_id.clone(), keys },
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |change: Confirmed<KeyChange>| {
+                    let Some(dialog) = window.key_dialog_for(&change.get().device_id) else { return };
+                    dialog.set_busy();
+                    window.set_writing(true);
+                    window.send(Request::ChangeAdminKeys(change));
                 }
             ),
         );

@@ -10,5 +10,6 @@ src/card_pins.rs
 src/change_pin_dialog.rs
 src/confirm.rs
 src/format.rs
+src/key_change_dialog.rs
 src/pin_dialog.rs
 src/window.rs

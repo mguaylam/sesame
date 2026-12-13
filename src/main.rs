@@ -29,6 +29,7 @@ mod demo;
 mod device;
 mod format;
 mod i18n;
+mod key_change_dialog;
 mod pin_dialog;
 mod service;
 mod space_bar;
