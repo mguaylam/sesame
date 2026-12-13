@@ -24,8 +24,10 @@ impl PcscCard {
     }
 
     /// Runs `work` in one transaction, so that no other application talks
-    /// to the card in between.
-    pub fn transaction<R>(&mut self, work: impl FnOnce(&mut dyn Card) -> Result<R>) -> Result<R> {
+    /// to the card in between. `work` may return the errors of another
+    /// layer, such as GlobalPlatform's, as long as they can hold this
+    /// crate's.
+    pub fn transaction<R, E: From<Error>>(&mut self, work: impl FnOnce(&mut dyn Card) -> Result<R, E>) -> Result<R, E> {
         let transaction = match self.card.transaction2() {
             Ok(transaction) => transaction,
             Err((card, pcsc::Error::ResetCard)) => {
@@ -33,7 +35,7 @@ impl PcscCard {
                     .map_err(map_error)?;
                 card.transaction().map_err(map_error)?
             }
-            Err((_, error)) => return Err(map_error(error)),
+            Err((_, error)) => return Err(map_error(error).into()),
         };
         let mut channel = Channel(&transaction);
         let result = work(&mut channel);
