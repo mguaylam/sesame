@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Shows an applet file that Sésame recognized, and whether it can go on
+//! the card.
+
+use adw::prelude::*;
+use globalplatform::CapFile;
+use globalplatform::compat::{self, Finding, Level};
+
+use crate::applets;
+use crate::catalogue::Entry;
+use crate::i18n::gettext;
+
+/// The dialog about an applet file.
+pub struct AppletFileDialog {
+    dialog: adw::Dialog,
+}
+
+impl AppletFileDialog {
+    pub fn new(entry: &Entry, cap: &CapFile, findings: &[Finding]) -> Self {
+        let header = adw::HeaderBar::new();
+        let page = adw::PreferencesPage::new();
+
+        let (icon, class, title, description) = match compat::overall(findings) {
+            Level::Met => (
+                "object-select-symbolic",
+                "success",
+                gettext("Fits This Card"),
+                gettext("The card has everything this applet needs. The card still decides when it is loaded."),
+            ),
+            Level::Unknown => (
+                "dialog-question-symbolic",
+                "warning",
+                gettext("Might Fit This Card"),
+                gettext("The card does not say everything this applet needs. Only loading it will tell."),
+            ),
+            Level::Blocking => (
+                "dialog-error-symbolic",
+                "error",
+                gettext("Does Not Fit This Card"),
+                gettext("Sésame will not try to load it: the card would refuse it."),
+            ),
+        };
+        let status = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+        status.append(&gtk::Image::builder().icon_name(icon).pixel_size(48).css_classes([class]).build());
+        let label = |text: String, classes: &[&str]| {
+            gtk::Label::builder()
+                .label(text)
+                .wrap(true)
+                .justify(gtk::Justification::Center)
+                .css_classes(classes.to_vec())
+                .build()
+        };
+        status.append(&label(title, &["title-2"]));
+        status.append(&label(description, &["dim-label"]));
+        let status_group = adw::PreferencesGroup::new();
+        status_group.add(&status);
+        page.add(&status_group);
+
+        let about = adw::PreferencesGroup::new();
+        let property = |title: String, value: String| {
+            adw::ActionRow::builder()
+                .use_markup(false)
+                .title(title)
+                .subtitle(value)
+                .subtitle_selectable(true)
+                .css_classes(["property"])
+                .build()
+        };
+        about.add(&property(gettext("For"), entry.known.purpose()));
+        let (major, minor) = cap.package.version;
+        about.add(&property(
+            gettext("Package"),
+            gettext("{aid}, version {version}")
+                .replace("{aid}", &applets::hex(&cap.package.aid))
+                .replace("{version}", &format!("{major}.{minor}")),
+        ));
+        about.add(&property(
+            gettext("Size Once Installed"),
+            format!("≈ {}", applets::kilobytes(entry.installed_size)),
+        ));
+        if let Some(java_card) = cap.imported_version(&applets::FRAMEWORK).and_then(applets::java_card_of_framework) {
+            about.add(&property(gettext("Needs"), gettext("Java Card {} or later").replace("{}", java_card)));
+        }
+        page.add(&about);
+
+        let checks = adw::PreferencesGroup::builder().title(gettext("Checks")).build();
+        for finding in findings {
+            let (title, subtitle) = applets::finding_text(finding);
+            let row = adw::ActionRow::builder().use_markup(false).title(title).subtitle(subtitle).build();
+            let (icon, class) = match finding.level() {
+                Level::Met => ("object-select-symbolic", "success"),
+                Level::Unknown => ("dialog-question-symbolic", "warning"),
+                Level::Blocking => ("dialog-error-symbolic", "error"),
+            };
+            row.add_prefix(&gtk::Image::builder().icon_name(icon).css_classes([class]).build());
+            checks.add(&row);
+        }
+        page.add(&checks);
+
+        let view = adw::ToolbarView::new();
+        view.add_top_bar(&header);
+        view.set_content(Some(&page));
+        let dialog = adw::Dialog::builder()
+            .title(entry.name)
+            .content_width(480)
+            .content_height(640)
+            .child(&view)
+            .build();
+        Self { dialog }
+    }
+
+    pub fn present(&self, parent: &impl IsA<gtk::Widget>) {
+        self.dialog.present(Some(parent));
+    }
+}

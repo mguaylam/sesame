@@ -2,10 +2,11 @@
 
 //! What Sésame knows about applets and packages, in words for people.
 
+use globalplatform::compat::{Finding, is_platform_package};
 use globalplatform::registry::{Application, CardLifeCycle, LoadFile, Registry};
-use globalplatform::{Error, KeyError, Protocol};
+use globalplatform::{CapError, Error, KeyError, Protocol};
 
-use crate::card_pins;
+use crate::{card_pins, catalogue};
 use crate::i18n::gettext;
 
 /// An applet Sésame recognizes by the AID of its instance.
@@ -48,25 +49,6 @@ impl Known {
     }
 }
 
-/// The room a package takes once installed with its applet, measured on
-/// a JCOP 4 card as the drop in free memory. Cards differ, so these are
-/// shown as estimates.
-fn estimated_size(package: &[u8]) -> Option<u32> {
-    match package {
-        // FIDO2Applet
-        [0xa0, 0x00, 0x00, 0x06, 0x47] => Some(39_200),
-        // SmartPGP
-        [0xd2, 0x76, 0x00, 0x01, 0x24, 0x01] => Some(24_900),
-        _ => None,
-    }
-}
-
-/// Whether a package belongs to the platform: the Java Card API or the
-/// GlobalPlatform API, which come with the card.
-pub fn is_platform_package(aid: &[u8]) -> bool {
-    aid.starts_with(&[0xa0, 0x00, 0x00, 0x00, 0x62]) || aid.starts_with(&[0xa0, 0x00, 0x00, 0x01, 0x51])
-}
-
 /// The applets to show, without security domains.
 pub fn applets(registry: &Registry) -> Vec<&Application> {
     registry.applications.iter().filter(|a| !a.privileges.security_domain()).collect()
@@ -89,12 +71,12 @@ pub fn platform_packages(registry: &Registry) -> Vec<&LoadFile> {
 
 /// The estimated size of an applet, from its package.
 pub fn applet_size(application: &Application) -> Option<u32> {
-    application.load_file.as_deref().and_then(estimated_size)
+    application.load_file.as_deref().and_then(catalogue::installed_size)
 }
 
 /// The Java Card version of `javacard.framework` versions that are known
 /// for certain.
-fn java_card_of_framework(version: (u8, u8)) -> Option<&'static str> {
+pub fn java_card_of_framework(version: (u8, u8)) -> Option<&'static str> {
     match version {
         (1, 3) => Some("2.2.2"),
         (1, 4) => Some("3.0.1"),
@@ -116,6 +98,83 @@ pub fn java_card(registry: &Registry) -> Option<String> {
         Some(version) => version.to_owned(),
         None => gettext("API {major}.{minor}").replace("{major}", &major.to_string()).replace("{minor}", &minor.to_string()),
     })
+}
+
+/// The name of a package of the Java Card or GlobalPlatform API, or its
+/// AID in hexadecimal.
+pub fn package_name(aid: &[u8]) -> String {
+    let name = match aid {
+        [0xa0, 0x00, 0x00, 0x00, 0x62, 0x00, 0x01] => "java.lang",
+        [0xa0, 0x00, 0x00, 0x00, 0x62, 0x00, 0x02] => "java.io",
+        [0xa0, 0x00, 0x00, 0x00, 0x62, 0x00, 0x03] => "java.rmi",
+        [0xa0, 0x00, 0x00, 0x00, 0x62, 0x01, 0x01] => "javacard.framework",
+        [0xa0, 0x00, 0x00, 0x00, 0x62, 0x01, 0x01, 0x01] => "javacard.framework.service",
+        [0xa0, 0x00, 0x00, 0x00, 0x62, 0x01, 0x02] => "javacard.security",
+        [0xa0, 0x00, 0x00, 0x00, 0x62, 0x02, 0x01] => "javacardx.crypto",
+        [0xa0, 0x00, 0x00, 0x00, 0x62, 0x02, 0x09] => "javacardx.apdu",
+        [0xa0, 0x00, 0x00, 0x01, 0x51, 0x00] => "org.globalplatform",
+        _ => return hex(aid),
+    };
+    name.to_owned()
+}
+
+/// A version as "1.5".
+fn version((major, minor): (u8, u8)) -> String {
+    format!("{major}.{minor}")
+}
+
+/// A check of an applet file against the card: a title and a sentence.
+pub fn finding_text(finding: &Finding) -> (String, String) {
+    let needed_text = |template: String, needed: (u8, u8), present: Option<(u8, u8)>| {
+        let text = template.replace("{needed}", &version(needed));
+        match present {
+            Some(present) => text.replace("{present}", &version(present)),
+            None => text,
+        }
+    };
+    match finding {
+        Finding::ImportMet { needed, present } | Finding::ImportTooOld { needed, present } => (
+            package_name(&needed.aid),
+            needed_text(gettext("Version {needed} needed, {present} on the card"), needed.version, Some(*present)),
+        ),
+        Finding::ImportNotListed { needed } => (
+            package_name(&needed.aid),
+            needed_text(gettext("Version {needed} needed, not listed by the card"), needed.version, None),
+        ),
+        Finding::ImportMissing { needed } => (
+            package_name(&needed.aid),
+            needed_text(gettext("Version {needed} needed, not on the card"), needed.version, None),
+        ),
+        Finding::AlreadyLoaded { present } => (
+            gettext("Already Installed"),
+            match present {
+                Some(present) => gettext("Version {} is on the card").replace("{}", &version(*present)),
+                None => gettext("This package is already on the card"),
+            },
+        ),
+        Finding::Space { needed, free } => (
+            gettext("Space"),
+            gettext("≈ {needed} needed, {free} free")
+                .replace("{needed}", &kilobytes(*needed))
+                .replace("{free}", &kilobytes(*free)),
+        ),
+        Finding::SpaceNotReported => (gettext("Space"), gettext("The card does not say how much is free")),
+        Finding::CardState(state) => {
+            (gettext("Card State"), life_cycle(*state).unwrap_or_else(|| format!("{state:?}")))
+        }
+    }
+}
+
+/// Why a file could not be read as an applet.
+pub fn cap_error_message(error: &CapError) -> String {
+    match error {
+        CapError::TooLarge => gettext("This file is too large to be a Java Card applet."),
+        CapError::Zip(_) | CapError::NoPackage => gettext("This file is not a Java Card applet (.cap)."),
+        CapError::SeveralPackages | CapError::UnsupportedFormat(..) => {
+            gettext("This applet file uses a format Sésame does not read.")
+        }
+        CapError::MissingComponent(_) | CapError::Malformed(_) => gettext("This applet file is damaged."),
+    }
 }
 
 /// An AID in hexadecimal.

@@ -62,6 +62,10 @@ a PIN or writing:
   security domain of each card lets anyone read: production data,
   protocols, key versions and free memory, when the card gives them. It
   sends SELECT and GET DATA only, and never authenticates.
+- `cargo run -p sesame-globalplatform --example cap -- FILE.cap` reads CAP
+  files, without any card, and prints their package, applets, imports and
+  the SHA-256 of their load file: the hash `src/catalogue.rs` recognizes
+  builds by.
 
 ### Demo mode
 
